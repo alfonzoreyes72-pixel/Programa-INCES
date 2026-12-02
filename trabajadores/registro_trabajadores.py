@@ -554,8 +554,8 @@ class RegistroTrabajadores(QDialog):
         self.btn_guardar.setFixedSize(100, 36)
         self.btn_guardar.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_guardar.setStyleSheet("""
-            QPushButton { background-color: #163e7a; color: white; border-radius: 18px; font-size: 13px; font-weight: bold; border: none; }
-            QPushButton:hover { background-color: #235299; }
+            QPushButton { background-color: #0833a2; color: white; border-radius: 18px; font-size: 13px; font-weight: bold; border: none; }
+            QPushButton:hover { background-color: #3150ff; }
         """)
         self.btn_guardar.clicked.connect(self.guardar_en_bd)
         layout_botones.addWidget(self.btn_guardar)

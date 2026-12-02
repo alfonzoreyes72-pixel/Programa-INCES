@@ -263,7 +263,7 @@ class PopupTrabajadores(QFrame):
         layout.addWidget(lbl_centro)
 
         if not trabajadores:
-            lbl_vacio = QLabel("Este centro de votación aún no tiene trabajadores registrados.")
+            lbl_vacio = QLabel("Este centro de votación aún no tiene trabajadores activos registrados.")
             lbl_vacio.setWordWrap(True)
             lbl_vacio.setStyleSheet(f"font-size: 12px; font-weight: bold; color: #4a4a4a; padding: 10px 0px; {estilo_label}")
             layout.addWidget(lbl_vacio)
@@ -388,19 +388,16 @@ class PopupTrabajadores(QFrame):
 
     def _crear_fila(self, t):
         estado = str(t.get("estado_laboral") or "")
-        retirado = "retirado" in estado.lower()
-        color_nombre = "#d32f2f" if retirado else "#333333"
-        fondo = "#fdecec" if retirado else "#f4f6f9"
 
         fila = QFrame()
         fila.setObjectName("filaTrabajador")
         fila.setFixedHeight(self.ALTO_FILA)
-        fila.setStyleSheet(f"""
-            QFrame#filaTrabajador {{
-                background-color: {fondo};
+        fila.setStyleSheet("""
+            QFrame#filaTrabajador {
+                background-color: #f4f6f9;
                 border-radius: 10px;
                 border: none;
-            }}
+            }
         """)
         layout = QHBoxLayout(fila)
         layout.setContentsMargins(14, 0, 14, 0)
@@ -416,7 +413,7 @@ class PopupTrabajadores(QFrame):
 
         lbl_nombre = QLabel(nombre)
         lbl_nombre.setTextFormat(Qt.TextFormat.PlainText)
-        lbl_nombre.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {color_nombre}; {estilo_label}")
+        lbl_nombre.setStyleSheet(f"font-size: 13px; font-weight: bold; color: #333333; {estilo_label}")
         lbl_cedula = QLabel(f"C.I. {cedula_fmt}")
         lbl_cedula.setStyleSheet(f"font-size: 12px; color: #777777; {estilo_label}")
         textos.addStretch()
@@ -427,9 +424,7 @@ class PopupTrabajadores(QFrame):
 
         if estado:
             lbl_estado = QLabel(estado)
-            lbl_estado.setStyleSheet(
-                f"font-size: 11px; font-weight: bold; color: {'#d32f2f' if retirado else '#163e7a'}; {estilo_label}"
-            )
+            lbl_estado.setStyleSheet(f"font-size: 11px; font-weight: bold; color: #163e7a; {estilo_label}")
             layout.addWidget(lbl_estado)
 
         clave_busqueda = f"{nombre.lower()} {cedula_raw} {cedula_fmt.lower()}"
@@ -897,7 +892,9 @@ class VentanaVotacion(QWidget):
                    m.id_municipio, m.nombre_municipio AS municipio,
                    e.id_estado, e.nombre_estado AS estado,
                    (SELECT COUNT(*) FROM trabajadores t
-                    WHERE t.id_centro_votacion_fk = cv.id_centro_votacion) AS total_trabajadores
+                    LEFT JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
+                    WHERE t.id_centro_votacion_fk = cv.id_centro_votacion
+                      AND LOWER(TRIM(COALESCE(el.descripcion_estado, ''))) NOT LIKE '%%retirad%%') AS total_trabajadores
             FROM centros_votacion cv
             JOIN parroquias p ON cv.id_parroquia_fk = p.id_parroquia
             JOIN municipios m ON p.id_municipio_fk = m.id_municipio
@@ -999,7 +996,7 @@ class VentanaVotacion(QWidget):
         self.cmb_municipio.blockSignals(False)
 
     def mostrar_trabajadores(self, tarjeta, pildora):
-        """Despliega, debajo de la etiqueta, la lista de trabajadores del centro de votación"""
+        """Despliega, debajo de la etiqueta, la lista de trabajadores activos del centro de votación"""
         if self.popup_trabajadores is not None:
             try:
                 if self.popup_trabajadores.isVisible():
@@ -1020,6 +1017,7 @@ class VentanaVotacion(QWidget):
             FROM trabajadores t
             LEFT JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
             WHERE t.id_centro_votacion_fk = %s
+              AND LOWER(TRIM(COALESCE(el.descripcion_estado, ''))) NOT LIKE '%%retirad%%'
             ORDER BY t.nombres, t.apellidos
         """, (tarjeta.datos["id_centro_votacion"],))
 

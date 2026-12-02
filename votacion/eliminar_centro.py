@@ -103,7 +103,7 @@ class VentanaEliminarCentro(QDialog):
             self.move(max(0, x), max(0, y))
 
     def _contar_trabajadores_vinculados(self):
-        """Consulta en BD el número actual de trabajadores asignados al centro."""
+        """Consulta en BD el número de trabajadores no retirados asignados al centro."""
         if self.id_centro is None:
             return int(self.datos.get("total_trabajadores", 0) or 0)
         try:
@@ -112,7 +112,13 @@ class VentanaEliminarCentro(QDialog):
             if conexion:
                 cursor = conexion.cursor(dictionary=True)
                 cursor.execute(
-                    "SELECT COUNT(*) AS total FROM trabajadores WHERE id_centro_votacion_fk = %s",
+                    """
+                    SELECT COUNT(*) AS total
+                    FROM trabajadores t
+                    LEFT JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
+                    WHERE t.id_centro_votacion_fk = %s
+                      AND LOWER(TRIM(COALESCE(el.descripcion_estado, ''))) NOT LIKE '%%retirad%%'
+                    """,
                     (self.id_centro,)
                 )
                 fila = cursor.fetchone()
@@ -251,9 +257,9 @@ class VentanaEliminarCentro(QDialog):
             plural = "trabajador asignado" if self.total_trabajadores == 1 else "trabajadores asignados"
             titulo_aviso = f"No se puede eliminar ({self.total_trabajadores} {plural})"
             texto_aviso = (
-                "Este centro de votación tiene trabajadores ahí registrados y no puede "
-                "eliminarse mientras tenga trabajadores asignados. Reasigna o retira primero "
-                "a dichos trabajadores para poder borrar este centro."
+                "Este centro de votación tiene trabajadores activos ahí registrados y no puede "
+                "eliminarse mientras tenga trabajadores asignados. Reasigna primero a dichos "
+                "trabajadores para poder borrar este centro."
             )
             color_titulo_aviso = "#b71c1c"
             color_texto_aviso = "#7f1d1d"
@@ -267,8 +273,8 @@ class VentanaEliminarCentro(QDialog):
             """)
             titulo_aviso = "Requisito para eliminar"
             texto_aviso = (
-                "Si el centro de votación tiene trabajadores ahí, no puede eliminarse. "
-                "Este centro no tiene trabajadores asignados actualmente; marca la casilla "
+                "Si el centro de votación tiene trabajadores activos ahí, no puede eliminarse. "
+                "Este centro no tiene trabajadores activos asignados actualmente; marca la casilla "
                 "de abajo para confirmar la eliminación."
             )
             color_titulo_aviso = "#8a5a00"
@@ -434,6 +440,17 @@ class VentanaEliminarCentro(QDialog):
                 return
 
             cursor = conexion.cursor()
+            # Desvincula solo a trabajadores retirados si el FK no permite borrar el centro directamente
+            cursor.execute(
+                """
+                UPDATE trabajadores t
+                LEFT JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
+                SET t.id_centro_votacion_fk = NULL
+                WHERE t.id_centro_votacion_fk = %s
+                  AND LOWER(TRIM(COALESCE(el.descripcion_estado, ''))) LIKE '%%retirad%%'
+                """,
+                (self.id_centro,)
+            )
             cursor.execute(
                 "DELETE FROM centros_votacion WHERE id_centro_votacion = %s",
                 (self.id_centro,)

@@ -8,7 +8,7 @@ from pathlib import Path
 from PyQt6.QtWidgets import (
     QApplication, QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QFrame,
     QLineEdit, QPlainTextEdit, QComboBox, QListView, QPushButton, QLabel,
-    QDateEdit, QCheckBox, QButtonGroup, QMessageBox
+    QDateEdit, QButtonGroup, QMessageBox
 )
 from PyQt6.QtCore import Qt, QDate, QPointF
 from PyQt6.QtGui import QPalette, QColor, QPixmap, QPainter, QPen, QPolygonF
@@ -169,10 +169,6 @@ ESTILO_VENTANA = """
     QDateEdit:focus {
         border: 2px solid #0833a2;
     }
-    QDateEdit:disabled {
-        background-color: #f0f0f0;
-        color: #999999;
-    }
     QDateEdit::drop-down {
         subcontrol-origin: padding;
         subcontrol-position: center right;
@@ -184,11 +180,6 @@ ESTILO_VENTANA = """
         image: url(__FLECHA__);
         width: 12px;
         height: 12px;
-    }
-    QCheckBox {
-        font-size: 13px;
-        color: #333333;
-        background: transparent;
     }
 """
 
@@ -207,8 +198,8 @@ ESTILO_BOTON_CANCELAR = """
 """
 
 ESTILO_BOTON_GUARDAR = """
-    QPushButton { background-color: #163e7a; color: white; border-radius: 18px; font-size: 13px; font-weight: bold; border: none; }
-    QPushButton:hover { background-color: #235299; }
+    QPushButton { background-color: #0833a2; color: white; border-radius: 18px; font-size: 13px; font-weight: bold; border: none; }
+    QPushButton:hover { background-color: #3150ff; }
 """
 
 
@@ -368,7 +359,7 @@ class VentanaRegistroOperativa(QDialog):
 
         titulo = "Nueva novedad operativa"
         self.setWindowTitle(titulo + (" (modo prueba)" if modo_prueba else ""))
-        self.setFixedSize(540, 700)
+        self.setFixedSize(540, 620)
         self.setPalette(paleta_clara())
         self.setStyleSheet(ESTILO_VENTANA.replace("__FLECHA__", crear_icono_flecha()))
 
@@ -407,8 +398,6 @@ class VentanaRegistroOperativa(QDialog):
         completador = self.cmb_trabajador.completer()
         completador.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         completador.setFilterMode(Qt.MatchFlag.MatchContains)
-        # Crear explícitamente la vista emergente antes de aplicarle estilos.
-        # popup() puede devolver None si la vista aún no ha sido creada.
         completador.setPopup(QListView())
         completador.popup().setStyleSheet("""
             QListView { background-color: #ffffff; color: #333333; border: 1px solid #dcdcdc; outline: none;
@@ -436,10 +425,12 @@ class VentanaRegistroOperativa(QDialog):
         fila_tipo.addWidget(self.btn_nuevo_tipo)
         form.addRow("Tipo de novedad:", fila_tipo)
 
-        # ---------- Fechas ----------
+        # ---------- Fechas (inicio y fin obligatorias) ----------
+        hoy_qdate = QDate.currentDate()
+
         self.date_inicio = QDateEdit()
         self.date_inicio.setCalendarPopup(True)
-        self.date_inicio.setDate(QDate.currentDate())
+        self.date_inicio.setDate(hoy_qdate)
         self.date_inicio.setFixedHeight(36)
         self.date_inicio.calendarWidget().setPalette(paleta_clara())
         self.date_inicio.calendarWidget().setStyleSheet(ESTILO_CALENDARIO)
@@ -447,15 +438,12 @@ class VentanaRegistroOperativa(QDialog):
 
         self.date_fin = QDateEdit()
         self.date_fin.setCalendarPopup(True)
+        self.date_fin.setMinimumDate(hoy_qdate)
+        self.date_fin.setDate(hoy_qdate)
         self.date_fin.setFixedHeight(36)
         self.date_fin.calendarWidget().setPalette(paleta_clara())
         self.date_fin.calendarWidget().setStyleSheet(ESTILO_CALENDARIO)
         form.addRow("Fecha de fin:", self.date_fin)
-
-        self.chk_sin_fin = QCheckBox("Aún no tiene fecha de fin")
-        self.chk_sin_fin.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.chk_sin_fin.setChecked(True)
-        form.addRow("", self.chk_sin_fin)
 
         # ---------- Descripción ----------
         self.txt_descripcion = QPlainTextEdit()
@@ -474,13 +462,6 @@ class VentanaRegistroOperativa(QDialog):
         form.addRow("", self.lbl_contador)
 
         layout_card.addLayout(form)
-
-        lbl_ayuda = QLabel("Si todavía no se sabe cuándo termina (por ejemplo, un reposo), deja marcada la casilla: "
-                           "podrás poner la fecha de fin más adelante desde la lista de novedades.")
-        lbl_ayuda.setWordWrap(True)
-        lbl_ayuda.setStyleSheet("font-size: 11px; font-weight: normal; color: #777777; background: transparent;")
-        layout_card.addWidget(lbl_ayuda)
-
         layout_card.addStretch()
         layout_principal.addWidget(card)
 
@@ -508,24 +489,23 @@ class VentanaRegistroOperativa(QDialog):
         # Datos y señales
         self.cargar_trabajadores()
         self.cargar_tipos()
-        self.actualizar_fecha_fin()
         self.date_inicio.dateChanged.connect(self.al_cambiar_inicio)
-        self.chk_sin_fin.toggled.connect(self.actualizar_fecha_fin)
 
     # ==================== DATOS ====================
     def cargar_trabajadores(self):
-        """Lista de trabajadores para escribir y elegir (los retirados no pueden tener novedades)"""
+        """Lista de trabajadores activos (excluye a los que tienen estado laboral 'retirado')"""
         filas = _consultar("""
             SELECT t.cedula_trabajador, t.nombres, t.apellidos, el.descripcion_estado AS estado_laboral
             FROM trabajadores t
             LEFT JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
+            WHERE LOWER(TRIM(COALESCE(el.descripcion_estado, ''))) NOT LIKE '%%retirad%%'
             ORDER BY t.nombres, t.apellidos
         """)
         self.trabajadores = {}
         self.cmb_trabajador.blockSignals(True)
         self.cmb_trabajador.clear()
         for fila in filas:
-            if "retirado" in str(fila.get("estado_laboral") or "").lower():
+            if "retirad" in normalizar(fila.get("estado_laboral") or ""):
                 continue
             texto = f"{fila['nombres']} {fila['apellidos']} — C.I. {formatear_cedula(fila['cedula_trabajador'])}"
             self.cmb_trabajador.addItem(texto, fila["cedula_trabajador"])
@@ -549,23 +529,10 @@ class VentanaRegistroOperativa(QDialog):
             self.cargar_tipos(seleccionar_id=dialogo.id_tipo)
 
     # ==================== FECHAS Y DESCRIPCIÓN ====================
-    def actualizar_fecha_fin(self, *_):
-        """Con la casilla marcada la fecha de fin queda por definir; si no, nunca puede ser anterior al inicio"""
-        if self.chk_sin_fin.isChecked():
-            self.date_fin.setMinimumDate(QDate(1900, 1, 1))
-            self.date_fin.setSpecialValueText("Por definir")
-            self.date_fin.setDate(self.date_fin.minimumDate())
-            self.date_fin.setEnabled(False)
-        else:
-            inicio = self.date_inicio.date()
-            self.date_fin.setSpecialValueText("")
-            self.date_fin.setMinimumDate(inicio)
-            self.date_fin.setDate(inicio)
-            self.date_fin.setEnabled(True)
-
     def al_cambiar_inicio(self, nueva_fecha):
-        if not self.chk_sin_fin.isChecked():
-            self.date_fin.setMinimumDate(nueva_fecha)
+        self.date_fin.setMinimumDate(nueva_fecha)
+        if self.date_fin.date() < nueva_fecha:
+            self.date_fin.setDate(nueva_fecha)
 
     def al_cambiar_descripcion(self):
         texto = self.txt_descripcion.toPlainText()
@@ -583,7 +550,7 @@ class VentanaRegistroOperativa(QDialog):
     def guardar_novedad(self):
         cedula = self.trabajadores.get(normalizar(self.cmb_trabajador.currentText()))
         if cedula is None:
-            QMessageBox.warning(self, "Trabajador", "Por favor, escriba y elija un trabajador de la lista.")
+            QMessageBox.warning(self, "Trabajador", "Por favor, escriba y elija un trabajador activo de la lista.")
             return
 
         id_tipo = self.cmb_tipo.currentData()
@@ -592,8 +559,8 @@ class VentanaRegistroOperativa(QDialog):
             return
 
         inicio = self.date_inicio.date().toPyDate()
-        fin = None if self.chk_sin_fin.isChecked() else self.date_fin.date().toPyDate()
-        if fin is not None and fin < inicio:
+        fin = self.date_fin.date().toPyDate()
+        if fin < inicio:
             QMessageBox.warning(self, "Fechas", "La fecha de fin no puede ser anterior a la fecha de inicio.")
             return
 
@@ -620,6 +587,23 @@ class VentanaRegistroOperativa(QDialog):
 
             cursor = conexion.cursor(dictionary=True)
 
+            # Verifica en BD que el trabajador siga activo y no esté retirado
+            cursor.execute("""
+                SELECT el.descripcion_estado AS estado_laboral
+                FROM trabajadores t
+                LEFT JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
+                WHERE t.cedula_trabajador = %s
+            """, (cedula,))
+            estado_fila = cursor.fetchone()
+            if not estado_fila or "retirad" in normalizar(estado_fila.get("estado_laboral") or ""):
+                cursor.close()
+                QMessageBox.warning(
+                    self, "Trabajador retirado",
+                    "No se pueden registrar novedades para trabajadores con estado laboral retirado."
+                )
+                self.cargar_trabajadores()
+                return
+
             cursor.execute("""
                 SELECT i.tipo_incidencia AS tipo, n.fecha_inicio, n.fecha_fin
                 FROM novedades_operativas n
@@ -627,7 +611,7 @@ class VentanaRegistroOperativa(QDialog):
                 WHERE n.cedula_trabajador_fk = %s
                   AND n.fecha_inicio <= %s
                   AND (n.fecha_fin IS NULL OR n.fecha_fin >= %s)
-            """, (cedula, (fin or date(9999, 12, 31)).strftime("%Y-%m-%d"), inicio.strftime("%Y-%m-%d")))
+            """, (cedula, fin.strftime("%Y-%m-%d"), inicio.strftime("%Y-%m-%d")))
             solapadas = cursor.fetchall()
             if solapadas:
                 detalle = "\n".join(
@@ -650,8 +634,7 @@ class VentanaRegistroOperativa(QDialog):
                 INSERT INTO novedades_operativas
                     (cedula_trabajador_fk, id_incidencia_fk, fecha_inicio, fecha_fin, justificacion)
                 VALUES (%s, %s, %s, %s, %s)
-            """, (cedula, id_tipo, inicio.strftime("%Y-%m-%d"),
-                  fin.strftime("%Y-%m-%d") if fin else None, descripcion))
+            """, (cedula, id_tipo, inicio.strftime("%Y-%m-%d"), fin.strftime("%Y-%m-%d"), descripcion))
             conexion.commit()
             cursor.close()
 

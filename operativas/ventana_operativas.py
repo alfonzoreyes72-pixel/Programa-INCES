@@ -24,16 +24,11 @@ for _ruta in (_DIRECTORIO, _RAIZ):
 # Importación del gestor de base de datos
 from database import GestorBD
 
-# Importación de las ventanas modales de novedades operativas
+# Importación de la ventana modal de registro de novedades operativas
 try:
     from .registro_operativas import VentanaRegistroOperativa
 except ImportError:
     from registro_operativas import VentanaRegistroOperativa
-
-try:
-    from .finalizar_novedad import VentanaFinalizarNovedad
-except ImportError:
-    from finalizar_novedad import VentanaFinalizarNovedad
 
 
 MAX_FILAS = 150
@@ -225,7 +220,7 @@ def iniciales(nombre):
 
 
 def describir_periodo(datos, hoy):
-    """Texto del período ('10 nov 2026 → sin fecha de fin') y de su duración ('9 días y contando')"""
+    """Texto del período ('10 nov 2026 → 24 nov 2026') y de su duración ('15 días')"""
     inicio, fin, estado = datos["fecha_inicio"], datos["fecha_fin"], datos["estado"]
     if fin is None:
         periodo = f"{formatear_fecha(inicio)} → sin fecha de fin"
@@ -262,7 +257,6 @@ def calcular_estado(inicio, fin, hoy):
 
 def preparar_base_de_datos():
     """
-    - La fecha de fin pasa a permitir vacío (novedades que se cierran más adelante).
     - Los tipos de novedad tienen un color.
     - Si no hay ningún tipo de novedad registrado, se crean los iniciales.
     """
@@ -272,14 +266,6 @@ def preparar_base_de_datos():
         if not conexion:
             return
         cursor = conexion.cursor()
-
-        cursor.execute("""
-            SELECT IS_NULLABLE FROM information_schema.COLUMNS
-            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'novedades_operativas' AND COLUMN_NAME = 'fecha_fin'
-        """)
-        fila = cursor.fetchone()
-        if fila and str(fila[0]).upper() == "NO":
-            cursor.execute("ALTER TABLE novedades_operativas MODIFY fecha_fin DATE NULL")
 
         cursor.execute("SHOW COLUMNS FROM incidencias LIKE 'color'")
         if not cursor.fetchone():
@@ -360,20 +346,18 @@ class TarjetaMetrica(QFrame):
 
 
 def _columna(widget, estirable):
-    """Las columnas flexibles ignoran el tamaño de su contenido, así encabezado y filas quedan alineados"""
+    """Mantiene el ancho mínimo real del texto para no aplastar controles ni botones."""
     if estirable:
-        widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        widget.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
     return widget
 
 
 class FilaNovedad(QFrame):
-    """Fila de la tabla: trabajador, tipo, período, estado y acción"""
-    finalizar_solicitada = pyqtSignal(dict)
+    """Fila de la tabla: trabajador, tipo, período y estado"""
     cliqueada = pyqtSignal(dict)
 
     ANCHO_TIPO = 170
     ANCHO_ESTADO = 130
-    ANCHO_ACCION = 90
 
     def __init__(self, datos, hoy, parent=None):
         super().__init__(parent)
@@ -418,8 +402,7 @@ class FilaNovedad(QFrame):
         lbl_tipo = QLabel(str(datos["tipo"]))
         lbl_tipo.setTextFormat(Qt.TextFormat.PlainText)
         lbl_tipo.setToolTip(str(datos.get("justificacion") or ""))
-        # Pastilla: borde de color, relleno suave del mismo color y texto del color del tipo
-        lbl_tipo.setFixedHeight(28)  # Mismo alto que el botón Finalizar
+        lbl_tipo.setFixedHeight(28)
         lbl_tipo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_tipo.setStyleSheet(
             f"font-size: 12px; font-weight: bold; color: {texto}; background-color: {fondo};"
@@ -428,7 +411,6 @@ class FilaNovedad(QFrame):
         ltipo.addWidget(lbl_tipo)
         ltipo.addStretch()
 
-        _, fin = datos["fecha_inicio"], datos["fecha_fin"]
         periodo, detalle = describir_periodo(datos, hoy)
 
         col_periodo = QWidget()
@@ -450,34 +432,10 @@ class FilaNovedad(QFrame):
         lbl_estado.setFixedWidth(self.ANCHO_ESTADO)
         lbl_estado.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {color_principal}; {sin_estilo}")
 
-        col_accion = QWidget()
-        col_accion.setFixedWidth(self.ANCHO_ACCION)
-        la = QHBoxLayout(col_accion)
-        la.setContentsMargins(0, 0, 0, 0)
-        if estado == "en_curso" and fin is None:
-            btn = QPushButton("Finalizar")
-            btn.setFixedHeight(28)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #ffffff;
-                    color: #163e7a;
-                    border: 1.5px solid #163e7a;
-                    border-radius: 14px;
-                    padding: 0px 12px;
-                    font-size: 12px;
-                    font-weight: bold;
-                }
-                QPushButton:hover { background-color: #eef2f7; }
-            """)
-            btn.clicked.connect(lambda: self.finalizar_solicitada.emit(self.datos))
-            la.addWidget(btn)
-
         layout.addWidget(_columna(col_trabajador, True), stretch=3)
         layout.addWidget(col_tipo)
         layout.addWidget(_columna(col_periodo, True), stretch=3)
         layout.addWidget(lbl_estado)
-        layout.addWidget(col_accion)
 
     def aplicar_estilo(self):
         if self.seleccionada:
@@ -516,12 +474,11 @@ class VentanaOperativas(QWidget):
         self.cedula_seleccionada = None
 
         layout_raiz = QHBoxLayout(self)
-        # Márgenes y separación compactos para reservar espacio al panel lateral.
         layout_raiz.setContentsMargins(12, 12, 12, 12)
         layout_raiz.setSpacing(12)
 
         contenedor_izq = QWidget()
-        contenedor_izq.setMinimumWidth(0)
+        contenedor_izq.setMinimumWidth(650)
         contenedor_izq.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
@@ -536,7 +493,6 @@ class VentanaOperativas(QWidget):
 
         self.tarjetas = {
             "en_curso": TarjetaMetrica("En curso hoy", "Trabajadores con una novedad activa.", "#163e7a", "en_curso"),
-            "sin_fin": TarjetaMetrica("Sin fecha de fin", "Novedades abiertas por cerrar.", "#235299", "sin_fin"),
             "programada": TarjetaMetrica("Programadas", "Novedades que aún no comienzan.", "#3b6ba3", "programada"),
             "finalizada": TarjetaMetrica("Finalizadas", "Novedades ya concluidas.", "#4d7fc2", "finalizada"),
         }
@@ -577,7 +533,7 @@ class VentanaOperativas(QWidget):
         self.txt_buscar = QLineEdit()
         self.txt_buscar.setPlaceholderText("Buscar por trabajador o cédula...")
         self.txt_buscar.setToolTip("Buscar por nombre, cédula o descripción")
-        self.txt_buscar.setMinimumWidth(200)
+        self.txt_buscar.setMinimumWidth(180)
         self.txt_buscar.setFixedHeight(36)
         self.txt_buscar.setStyleSheet("""
             QLineEdit {
@@ -654,7 +610,7 @@ class VentanaOperativas(QWidget):
         lbl_tipo_filtro.setStyleSheet(estilo_etiqueta_filtro)
         self.cmb_tipo = QComboBox()
         self.cmb_tipo.setView(QListView())
-        self.cmb_tipo.setFixedSize(185, 36)
+        self.cmb_tipo.setFixedSize(175, 36)
         self.cmb_tipo.setStyleSheet(estilo_combo)
         self.cmb_tipo.setToolTip("Filtrar por tipo de novedad")
         layout_tipo.addWidget(lbl_tipo_filtro)
@@ -669,12 +625,11 @@ class VentanaOperativas(QWidget):
         lbl_estado_filtro.setStyleSheet(estilo_etiqueta_filtro)
         self.cmb_estado = QComboBox()
         self.cmb_estado.setView(QListView())
-        self.cmb_estado.setFixedSize(185, 36)
+        self.cmb_estado.setFixedSize(175, 36)
         self.cmb_estado.setStyleSheet(estilo_combo)
         self.cmb_estado.setToolTip("Filtrar por estado")
         self.cmb_estado.addItem("Todos los estados", None)
         self.cmb_estado.addItem("En curso", "en_curso")
-        self.cmb_estado.addItem("Sin fecha de fin", "sin_fin")
         self.cmb_estado.addItem("Programada", "programada")
         self.cmb_estado.addItem("Finalizada", "finalizada")
         layout_estado.addWidget(lbl_estado_filtro)
@@ -682,7 +637,7 @@ class VentanaOperativas(QWidget):
 
         self.btn_nueva = QPushButton("＋  Nueva novedad")
         self.btn_nueva.setFixedHeight(36)
-        self.btn_nueva.setMinimumWidth(170)
+        self.btn_nueva.setMinimumWidth(165)
         self.btn_nueva.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_nueva.setStyleSheet(ESTILO_BOTON_AZUL)
         self.btn_nueva.clicked.connect(self.nueva_novedad)
@@ -690,7 +645,7 @@ class VentanaOperativas(QWidget):
         fila_controles.addWidget(self.txt_buscar, stretch=1)
         fila_controles.addWidget(bloque_tipo)
         fila_controles.addWidget(bloque_estado)
-        fila_controles.addSpacing(10)
+        fila_controles.addSpacing(8)
         fila_controles.addWidget(self.btn_nueva)
         layout_panel.addLayout(fila_controles)
 
@@ -719,7 +674,6 @@ class VentanaOperativas(QWidget):
         layout_barra.addWidget(encabezado("Tipo", FilaNovedad.ANCHO_TIPO))
         layout_barra.addWidget(_columna(encabezado("Período"), True), stretch=3)
         layout_barra.addWidget(encabezado("Estado", FilaNovedad.ANCHO_ESTADO))
-        layout_barra.addWidget(encabezado("", FilaNovedad.ANCHO_ACCION))
         layout_panel.addWidget(barra)
 
         self.scroll = QScrollArea()
@@ -748,10 +702,8 @@ class VentanaOperativas(QWidget):
         layout_raiz.addWidget(contenedor_izq, stretch=1)
 
         self.panel_historial = self._crear_panel_historial()
-        # El panel conserva un ancho controlado y no empuja su borde derecho
-        # fuera del área visible de la ventana.
-        self.panel_historial.setMinimumWidth(260)
-        self.panel_historial.setMaximumWidth(290)
+        self.panel_historial.setMinimumWidth(250)
+        self.panel_historial.setMaximumWidth(265)
         self.panel_historial.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding
         )
@@ -828,7 +780,6 @@ class VentanaOperativas(QWidget):
     def actualizar_metricas(self):
         en_curso = {n["cedula"] for n in self.novedades if n["estado"] == "en_curso"}
         self.tarjetas["en_curso"].set_valor(len(en_curso))
-        self.tarjetas["sin_fin"].set_valor(sum(1 for n in self.novedades if n["fecha_fin"] is None))
         self.tarjetas["programada"].set_valor(sum(1 for n in self.novedades if n["estado"] == "programada"))
         self.tarjetas["finalizada"].set_valor(sum(1 for n in self.novedades if n["estado"] == "finalizada"))
 
@@ -858,10 +809,7 @@ class VentanaOperativas(QWidget):
         for n in self.novedades:
             if id_tipo is not None and n["id_incidencia"] != id_tipo:
                 continue
-            if estado == "sin_fin":
-                if n["fecha_fin"] is not None:
-                    continue
-            elif estado is not None and n["estado"] != estado:
+            if estado is not None and n["estado"] != estado:
                 continue
             if texto:
                 coincide = (texto in normalizar(n["trabajador"])
@@ -895,7 +843,6 @@ class VentanaOperativas(QWidget):
 
         for datos in novedades[:MAX_FILAS]:
             fila = FilaNovedad(datos, self.hoy)
-            fila.finalizar_solicitada.connect(self.finalizar_novedad)
             fila.cliqueada.connect(self.seleccionar_trabajador)
             fila.set_seleccionada(self.cedula_seleccionada is not None and datos["cedula"] == self.cedula_seleccionada)
             self.layout_filas.insertWidget(self.layout_filas.count() - 1, fila)
@@ -912,8 +859,8 @@ class VentanaOperativas(QWidget):
     def _crear_panel_historial(self):
         panel = QFrame()
         panel.setObjectName("panelHistorial")
-        panel.setMinimumWidth(260)
-        panel.setMaximumWidth(290)
+        panel.setMinimumWidth(250)
+        panel.setMaximumWidth(265)
         panel.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding
         )
@@ -1154,7 +1101,6 @@ class VentanaOperativas(QWidget):
     def nueva_novedad(self):
         """Abre la ventana modal para registrar una novedad sin cerrar la ventana principal."""
         try:
-            # Asociar el diálogo a esta ventana evita que quede desligado de su contenedor.
             dialogo = VentanaRegistroOperativa(parent=self)
             resultado = dialogo.exec()
 
@@ -1184,22 +1130,6 @@ class VentanaOperativas(QWidget):
                 f"No se pudo abrir o completar el registro de la novedad.\n\nDetalle: {e}"
             )
 
-    def finalizar_novedad(self, datos):
-        """Abre la ventana modal para poner la fecha de fin a la novedad indicada."""
-        try:
-            dialogo = VentanaFinalizarNovedad(datos, parent=self)
-            resultado = dialogo.exec()
-            if resultado == QDialog.DialogCode.Accepted:
-                self.cargar_datos()
-                if (dialogo.cedula_resultado is not None
-                        and self.cedula_seleccionada == dialogo.cedula_resultado):
-                    self.mostrar_historial(dialogo.cedula_resultado)
-        except Exception as e:
-            QMessageBox.critical(
-                self, "Error al finalizar la novedad",
-                f"No se pudo completar la operación.\n\nDetalle: {e}"
-            )
-
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
@@ -1208,3 +1138,4 @@ if __name__ == "__main__":
     ventana.resize(1100, 650)
     ventana.show()
     sys.exit(app.exec())
+

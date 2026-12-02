@@ -111,9 +111,16 @@ LISTAS_CATALOGO = {
     ("novedades", "tipo"): ("incidencias", "Todos los tipos"),
 }
 
+CONDICION_NO_RETIRADO = "LOWER(TRIM(COALESCE(el.descripcion_estado, ''))) NOT LIKE '%%retirad%%'"
+
 CONSULTAS_CATALOGO = {
     "departamentos": "SELECT id_departamento AS id, nombre_departamento AS nombre FROM departamentos ORDER BY nombre_departamento",
-    "estados_laborales": "SELECT id_estado_laboral AS id, descripcion_estado AS nombre FROM estados_laborales ORDER BY descripcion_estado",
+    "estados_laborales": (
+        "SELECT id_estado_laboral AS id, descripcion_estado AS nombre "
+        "FROM estados_laborales "
+        "WHERE LOWER(TRIM(COALESCE(descripcion_estado, ''))) NOT LIKE '%%retirad%%' "
+        "ORDER BY descripcion_estado"
+    ),
     "estados": "SELECT id_estado AS id, nombre_estado AS nombre FROM estados ORDER BY nombre_estado",
     "roles": "SELECT id_rol AS id, nombre_rol AS nombre FROM roles ORDER BY nombre_rol",
     "incidencias": "SELECT id_incidencia AS id, tipo_incidencia AS nombre FROM incidencias ORDER BY tipo_incidencia",
@@ -921,7 +928,7 @@ class VentanaReportes(QWidget):
     # ----- Trabajadores -----
     def _consultar_trabajadores(self, buscar):
         f = self.filtros["trabajadores"]
-        sql = """
+        sql = f"""
             SELECT t.cedula_trabajador, t.nombres, t.apellidos, t.fecha_nacimiento, t.telefono, t.correo,
                    t.sexo, t.direccion, d.nombre_departamento, el.descripcion_estado AS estado_laboral,
                    cv.nombre_centro, p.nombre_parroquia, m.nombre_municipio, e.nombre_estado
@@ -932,7 +939,7 @@ class VentanaReportes(QWidget):
             LEFT JOIN parroquias p ON cv.id_parroquia_fk = p.id_parroquia
             LEFT JOIN municipios m ON p.id_municipio_fk = m.id_municipio
             LEFT JOIN estados e ON m.id_estado_fk = e.id_estado
-            WHERE 1=1
+            WHERE {CONDICION_NO_RETIRADO}
         """
         params, filtros = [], []
         sql += self._filtro_texto(f["departamento"], "Departamento", filtros, " AND t.id_departamento_fk = %s", params)
@@ -951,7 +958,7 @@ class VentanaReportes(QWidget):
         filas = []
         for r in self._ejecutar(sql, params):
             estado_laboral = texto(r["estado_laboral"])
-            fila = {
+            filas.append({
                 "cedula": formatear_cedula(r["cedula_trabajador"]), "nombres": texto(r["nombres"]),
                 "apellidos": texto(r["apellidos"]), "fecha_nacimiento": fecha_texto(r["fecha_nacimiento"]),
                 "telefono": texto(r["telefono"]), "correo": texto(r["correo"]),
@@ -960,10 +967,7 @@ class VentanaReportes(QWidget):
                 "centro": texto(r["nombre_centro"]), "parroquia": texto(r["nombre_parroquia"]),
                 "municipio": texto(r["nombre_municipio"]), "estado": texto(r["nombre_estado"]),
                 "_colores": {},
-            }
-            if "retirado" in estado_laboral.lower():
-                fila["_colores"] = {"estado_laboral": "#d32f2f", "nombres": "#d32f2f", "apellidos": "#d32f2f"}
-            filas.append(fila)
+            })
         return filas, filtros, ""
 
     # ----- Asistencias -----
@@ -974,13 +978,15 @@ class VentanaReportes(QWidget):
         if desde > hasta:
             raise ValueError("La fecha «Desde» no puede ser posterior a «Hasta».")
 
-        sql = """
+        sql = f"""
             SELECT a.fecha, a.hora_entrada, a.hora_salida, t.cedula_trabajador,
                    CONCAT(t.nombres, ' ', t.apellidos) AS trabajador, d.nombre_departamento
             FROM asistencias a
             JOIN trabajadores t ON a.cedula_trabajador_fk = t.cedula_trabajador
+            LEFT JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
             LEFT JOIN departamentos d ON t.id_departamento_fk = d.id_departamento
             WHERE a.fecha BETWEEN %s AND %s
+              AND {CONDICION_NO_RETIRADO}
         """
         params = [desde, hasta]
         filtros = [("Desde", desde.strftime("%d/%m/%Y")), ("Hasta", hasta.strftime("%d/%m/%Y"))]
@@ -1021,8 +1027,9 @@ class VentanaReportes(QWidget):
                    r.nombre_rol, {ultimo_acceso} AS ultimo_acceso, {bloqueado} AS bloqueado, {en_linea} AS en_linea
             FROM usuarios u
             LEFT JOIN trabajadores t ON u.cedula_trabajador_fk = t.cedula_trabajador
+            LEFT JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
             LEFT JOIN roles r ON u.id_rol_fk = r.id_rol
-            WHERE 1=1
+            WHERE (t.cedula_trabajador IS NULL OR {CONDICION_NO_RETIRADO})
         """
         params, filtros = [], []
         sql += self._filtro_texto(f["rol"], "Rol", filtros, " AND u.id_rol_fk = %s", params)
@@ -1079,9 +1086,11 @@ class VentanaReportes(QWidget):
                    i.tipo_incidencia AS tipo, {color} AS color, n.fecha_inicio, n.fecha_fin, n.justificacion
             FROM novedades_operativas n
             JOIN trabajadores t ON n.cedula_trabajador_fk = t.cedula_trabajador
+            LEFT JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
             JOIN incidencias i ON n.id_incidencia_fk = i.id_incidencia
             LEFT JOIN departamentos d ON t.id_departamento_fk = d.id_departamento
             WHERE n.fecha_inicio <= %s AND (n.fecha_fin IS NULL OR n.fecha_fin >= %s)
+              AND {CONDICION_NO_RETIRADO}
         """
         params = [hasta, desde]
         filtros = [("Desde", desde.strftime("%d/%m/%Y")), ("Hasta", hasta.strftime("%d/%m/%Y"))]
