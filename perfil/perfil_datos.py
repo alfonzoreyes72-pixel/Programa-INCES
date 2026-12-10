@@ -7,8 +7,8 @@ from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QLineEdit,
     QPushButton, QLabel, QMessageBox
 )
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QPixmap, QPainter
+from PyQt6.QtCore import Qt, pyqtSignal, QRegularExpression
+from PyQt6.QtGui import QPixmap, QPainter, QRegularExpressionValidator
 from PyQt6.QtSvg import QSvgRenderer
 
 # Importación del gestor de base de datos
@@ -26,6 +26,7 @@ ICONO_TELEFONO = "icono telefono"  # reservado por si luego se modela
 MAX_TELEFONO = 20
 MAX_CORREO = 100
 MAX_DIRECCION = 255
+PATRON_TELEFONO_PERMITIDO = QRegularExpression(r"[0-9+().-]*")
 
 
 # ==================== ICONOS (rutas autocalculables) ====================
@@ -242,7 +243,8 @@ class PestanaDatos(QWidget):
         cuadricula2.setColumnStretch(1, 1)
 
         self.txt_telefono = entrada(False, MAX_TELEFONO)
-        self.txt_telefono.setPlaceholderText("Ej. 0412-1234567")
+        self.txt_telefono.setPlaceholderText("Ej. +58 (412) 123-4567")
+        self.txt_telefono.setValidator(QRegularExpressionValidator(PATRON_TELEFONO_PERMITIDO, self))
         self.txt_correo = entrada(False, MAX_CORREO)
         self.txt_correo.setPlaceholderText("Ej. nombre@correo.com")
         self.txt_direccion = entrada(False, MAX_DIRECCION)
@@ -348,8 +350,8 @@ class PestanaDatos(QWidget):
         if not telefono:
             QMessageBox.warning(self, "Campo vacío", "Por favor, ingresa tu teléfono.")
             return
-        if not re.fullmatch(r"[0-9+()\-\s]{7,20}", telefono):
-            QMessageBox.warning(self, "Teléfono inválido", "El teléfono solo puede llevar números, espacios y los signos + - ( ).")
+        if not re.fullmatch(r"[0-9+().-]{7,20}", telefono):
+            QMessageBox.warning(self, "Teléfono inválido", "El teléfono solo puede llevar números y los signos + . ( ) -.")
             return
         if not correo:
             QMessageBox.warning(self, "Campo vacío", "Por favor, ingresa tu correo electrónico.")

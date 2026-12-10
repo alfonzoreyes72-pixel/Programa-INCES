@@ -1,5 +1,6 @@
 import sys
 import os
+import unicodedata
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
     QPushButton, QLabel, QGraphicsDropShadowEffect, QStackedWidget
@@ -8,6 +9,7 @@ from PyQt6.QtGui import QColor, QPixmap, QIcon
 from PyQt6.QtCore import Qt, QTimer
 
 from inicio.ventana_inicio import VentanaInicio
+from inicio.inicio_admin import VentanaInicioAdmin
 from perfil.ventana_perfil import VentanaPerfil
 from usuarios.ventana_usuarios import VentanaUsuarios
 from trabajadores.ventana_trabajadores import VentanaTrabajadores
@@ -18,6 +20,11 @@ from reportes.ventana_reportes import VentanaReportes
 from usuarios.ventana_privilegios import obtener_permisos
 from usuarios.ventana_acceso import AvisoCuentaInhabilitada, MENSAJE_CUENTA_INHABILITADA
 from database import GestorBD
+
+
+def _normalizar_rol(texto):
+    texto = unicodedata.normalize("NFD", str(texto or "").strip())
+    return "".join(c for c in texto if unicodedata.category(c) != "Mn").lower()
 
 
 class VentanaPrincipal(QMainWindow):
@@ -203,7 +210,7 @@ class VentanaPrincipal(QMainWindow):
         self.stacked_widget = QStackedWidget()
         self.stacked_widget.setStyleSheet("background-color: #bfbdbe;")
 
-        self.pagina_inicio = VentanaInicio()
+        self.pagina_inicio = self._crear_pagina_inicio()
         self.pagina_perfil = VentanaPerfil(id_usuario=self.id_usuario, permisos=self.permisos)
         self.pagina_perfil.cerrar_sesion_solicitado.connect(self.cerrar_sesion)
         self.pagina_usuarios = VentanaUsuarios(id_usuario_actual=self.id_usuario)
@@ -222,6 +229,9 @@ class VentanaPrincipal(QMainWindow):
         self.stacked_widget.addWidget(self.pagina_operativas)
         self.stacked_widget.addWidget(self.pagina_reportes)
 
+        # Mostrar Inicio por defecto al abrir la ventana principal
+        self.stacked_widget.setCurrentIndex(0)
+
         main_layout.addWidget(self.sidebar)
         main_layout.addWidget(self.stacked_widget)
 
@@ -235,6 +245,53 @@ class VentanaPrincipal(QMainWindow):
         self.timer_cuenta.timeout.connect(self.verificar_cuenta)
         if self.id_usuario is not None:
             self.timer_cuenta.start(4000)
+
+    def _obtener_nombre_usuario(self):
+        """Obtiene el nombre del usuario actual para mostrarlo en la bienvenida."""
+        if self.id_usuario is None:
+            return "Administrador"
+        try:
+            conexion = GestorBD().obtener_conexion()
+            if not conexion:
+                return "Administrador"
+            cursor = conexion.cursor(dictionary=True)
+            cursor.execute("SELECT nombre_usuario FROM usuarios WHERE id_usuario = %s", (self.id_usuario,))
+            fila = cursor.fetchone()
+            cursor.close()
+            conexion.close()
+            if fila and fila.get("nombre_usuario"):
+                nombre = str(fila["nombre_usuario"]).strip()
+                return nombre[:1].upper() + nombre[1:]
+        except Exception:
+            pass
+        return "Administrador"
+
+    def _crear_pagina_inicio(self):
+        """Devuelve la vista de Inicio según el rol del usuario."""
+        rol_norm = _normalizar_rol(self.rol_usuario)
+
+        if "admin" in rol_norm:
+            vista_admin = VentanaInicioAdmin(
+                id_usuario=self.id_usuario,
+                nombre_usuario=self._obtener_nombre_usuario(),
+            )
+            vista_admin.abrir_reportes_solicitado.connect(
+                lambda: self.cambiar_pagina(7, self.btn_reportes)
+            )
+            vista_admin.buscar_trabajador_solicitado.connect(
+                lambda _texto: self.cambiar_pagina(3, self.btn_trabajadores)
+            )
+            return vista_admin
+
+        if "recursos humanos" in rol_norm:
+            # TODO: reemplazar por VentanaInicioRRHH cuando se cree esa vista
+            return VentanaInicio()
+
+        if "secretari" in rol_norm:
+            # TODO: reemplazar por VentanaInicioSecretario cuando se cree esa vista
+            return VentanaInicio()
+
+        return VentanaInicio()
 
     def _establecer_estado_linea(self, en_linea):
         """Actualiza en_linea (1 o 0) para el usuario actual de forma ligera."""
@@ -272,8 +329,8 @@ class VentanaPrincipal(QMainWindow):
             if self.btn_trabajadores.isVisible(): self.btn_trabajadores.setText("")
             if self.btn_votacion.isVisible(): self.btn_votacion.setText("")
             if self.btn_asistencias.isVisible(): self.btn_asistencias.setText("")
-            self.btn_operativas.setText("")
-            self.btn_reportes.setText("")
+            if self.btn_operativas.isVisible(): self.btn_operativas.setText("")
+            if self.btn_reportes.isVisible(): self.btn_reportes.setText("")
             self.btn_cerrar.setText("")
             self.menu_expandido = False
         else:
@@ -286,8 +343,8 @@ class VentanaPrincipal(QMainWindow):
             if self.btn_trabajadores.isVisible(): self.btn_trabajadores.setText("  Trabajadores")
             if self.btn_votacion.isVisible(): self.btn_votacion.setText("  Centros de Votación")
             if self.btn_asistencias.isVisible(): self.btn_asistencias.setText("  Asistencias")
-            self.btn_operativas.setText("  Novedades Operativas")
-            self.btn_reportes.setText("  Reportes")
+            if self.btn_operativas.isVisible(): self.btn_operativas.setText("  Novedades Operativas")
+            if self.btn_reportes.isVisible(): self.btn_reportes.setText("  Reportes")
             self.btn_cerrar.setText("  Cerrar sesión")
             self.menu_expandido = True
 
@@ -361,6 +418,9 @@ class VentanaPrincipal(QMainWindow):
             return
 
         self.stacked_widget.setCurrentIndex(indice)
+        if indice == 0 and hasattr(self.pagina_inicio, "cargar_datos"):
+            self.pagina_inicio.cargar_datos()
+
         botones = [
             self.btn_inicio,
             self.btn_perfil,

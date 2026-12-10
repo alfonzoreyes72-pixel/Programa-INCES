@@ -12,6 +12,9 @@ from PyQt6.QtCore import Qt, QDate, QPointF, QEvent, QRegularExpression
 from PyQt6.QtGui import QPalette, QColor, QPixmap, QPainter, QPen, QPolygonF, QRegularExpressionValidator
 
 
+PATRON_TELEFONO_PERMITIDO = QRegularExpression(r"[0-9+().-]*")
+
+
 def formatear_digitos_cedula(digitos):
     """'31776780' -> '31.776.780' (puntos por miles, de derecha a izquierda)"""
     partes = []
@@ -423,7 +426,8 @@ class RegistroTrabajadores(QDialog):
         calendario.installEventFilter(self)
 
         self.txt_telefono = QLineEdit()
-        self.txt_telefono.setPlaceholderText("Ej. 0412-1234567")
+        self.txt_telefono.setPlaceholderText("Ej. +58 (412) 123-4567")
+        self.txt_telefono.setValidator(QRegularExpressionValidator(PATRON_TELEFONO_PERMITIDO, self))
 
         self.txt_correo = QLineEdit()
         self.txt_correo.setPlaceholderText("correo@inces.gob.ve")
@@ -685,8 +689,9 @@ class RegistroTrabajadores(QDialog):
         elif clave in ("nombres", "apellidos", "direccion"):
             correcto = bool(control.text().strip())
         elif clave == "telefono":
-            digitos = re.sub(r"\D", "", control.text())
-            correcto = 7 <= len(digitos) <= 15
+            texto_tel = control.text().strip()
+            digitos = re.sub(r"\D", "", texto_tel)
+            correcto = bool(re.fullmatch(r"[0-9+().-]{7,20}", texto_tel)) and 7 <= len(digitos) <= 15
         elif clave == "correo":
             # El correo puede tener cualquier formato; solo se exige que no esté vacío.
             correcto = bool(control.text().strip())
@@ -719,8 +724,8 @@ class RegistroTrabajadores(QDialog):
         digitos_telefono = re.sub(r"\D", "", telefono)
         if not telefono:
             errores["telefono"] = "Ingrese el teléfono."
-        elif not 7 <= len(digitos_telefono) <= 15:
-            errores["telefono"] = "Ingrese un teléfono válido (7 a 15 números)."
+        elif not re.fullmatch(r"[0-9+().-]{7,20}", telefono) or not 7 <= len(digitos_telefono) <= 15:
+            errores["telefono"] = "Ingrese un teléfono válido (7 a 15 números; solo + . ( ) -)."
         correo = self.txt_correo.text().strip()
         if not correo:
             errores["correo"] = "Ingrese el correo electrónico."
