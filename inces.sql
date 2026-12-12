@@ -3,7 +3,7 @@
 -- https://www.phpmyadmin.net/
 --
 -- Servidor: 127.0.0.1
--- Tiempo de generación: 22-11-2026 a las 21:16:22
+-- Tiempo de generación: 12-12-2026 a las 03:35:17
 -- Versión del servidor: 10.11.16-MariaDB
 -- Versión de PHP: 8.3.36
 
@@ -32,8 +32,23 @@ CREATE TABLE `asistencias` (
   `cedula_trabajador_fk` int(11) NOT NULL,
   `fecha` date NOT NULL,
   `hora_entrada` time NOT NULL,
-  `hora_salida` time NOT NULL
+  `hora_salida` time DEFAULT NULL,
+  `observacion` varchar(255) DEFAULT NULL,
+  `registrado_por` int(11) DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Volcado de datos para la tabla `asistencias`
+--
+
+INSERT INTO `asistencias` (`id_asistencia`, `cedula_trabajador_fk`, `fecha`, `hora_entrada`, `hora_salida`, `observacion`, `registrado_por`) VALUES
+(2, 31776780, '2026-12-01', '22:38:47', '22:38:50', NULL, NULL),
+(3, 32753323, '2026-12-01', '08:00:00', NULL, 'aja', NULL),
+(4, 12345678, '2026-12-01', '22:40:06', NULL, NULL, NULL),
+(5, 12345533, '2026-12-01', '22:40:08', '22:40:20', NULL, NULL),
+(6, 32753323, '2026-12-02', '16:48:48', '16:48:52', NULL, NULL),
+(7, 12345678, '2026-12-02', '16:49:04', '17:04:25', NULL, NULL),
+(8, 32270636, '2026-12-02', '17:10:09', NULL, NULL, NULL);
 
 -- --------------------------------------------------------
 
@@ -59,7 +74,8 @@ INSERT INTO `centros_votacion` (`id_centro_votacion`, `nombre_centro`, `direccio
 (6, 'mesa verde', 'en los guaritos', 1),
 (7, 'udo', 'en los guaritos', 1),
 (9, 'Liceo Francisco Isnardis', 'en el centro', 1),
-(10, 'El Liceo', 'al lado de la universidad', 2);
+(10, 'El Liceo', 'al lado de la universidad', 2),
+(12, 'liceo juana la avanzadora', 'la av principal', 4);
 
 -- --------------------------------------------------------
 
@@ -79,7 +95,8 @@ CREATE TABLE `departamentos` (
 
 INSERT INTO `departamentos` (`id_departamento`, `nombre_departamento`, `ubicacion_fisica`) VALUES
 (3, 'Recursos Humanos', 'al lado de la biblioteca '),
-(4, 'Tutor de Formaciones', '');
+(4, 'Tutor de Formaciones', ''),
+(5, 'Directivo', '');
 
 -- --------------------------------------------------------
 
@@ -117,7 +134,32 @@ CREATE TABLE `estados_laborales` (
 
 INSERT INTO `estados_laborales` (`id_estado_laboral`, `descripcion_estado`) VALUES
 (2, 'Trabajador fijo'),
-(3, 'Retirado');
+(3, 'Retirado'),
+(4, 'Contratado'),
+(5, 'Jubilado');
+
+-- --------------------------------------------------------
+
+--
+-- Estructura de tabla para la tabla `horarios_trabajadores`
+--
+
+CREATE TABLE `horarios_trabajadores` (
+  `id_horario` int(11) NOT NULL,
+  `cedula_trabajador_fk` int(11) DEFAULT NULL,
+  `hora_entrada` time NOT NULL DEFAULT '08:00:00',
+  `hora_salida` time NOT NULL DEFAULT '16:00:00',
+  `tolerancia_min` int(11) NOT NULL DEFAULT 15,
+  `horas_semana` decimal(5,2) NOT NULL DEFAULT 40.00,
+  `dias_laborables` varchar(20) NOT NULL DEFAULT '0,1,2,3,4'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+--
+-- Volcado de datos para la tabla `horarios_trabajadores`
+--
+
+INSERT INTO `horarios_trabajadores` (`id_horario`, `cedula_trabajador_fk`, `hora_entrada`, `hora_salida`, `tolerancia_min`, `horas_semana`, `dias_laborables`) VALUES
+(1, NULL, '08:00:00', '16:00:00', 15, 40.00, '0,1,2,3,4');
 
 -- --------------------------------------------------------
 
@@ -159,7 +201,8 @@ CREATE TABLE `municipios` (
 
 INSERT INTO `municipios` (`id_municipio`, `nombre_municipio`, `id_estado_fk`) VALUES
 (5, 'Maturin', 2),
-(6, 'caripito', 2);
+(6, 'caripito', 2),
+(7, 'Bolivar', 3);
 
 -- --------------------------------------------------------
 
@@ -183,9 +226,12 @@ CREATE TABLE `novedades_operativas` (
 INSERT INTO `novedades_operativas` (`id_novedad`, `cedula_trabajador_fk`, `id_incidencia_fk`, `fecha_inicio`, `fecha_fin`, `justificacion`) VALUES
 (1, 31776780, 2, '2026-11-20', '2026-11-27', 'el gotdito se tomo unas vacaciones para seguir comiendo'),
 (2, 32270636, 1, '2026-11-20', '2026-11-21', 'esta mal mal'),
-(3, 32753323, 3, '2026-11-20', NULL, 'el pana esta de permiso ps'),
+(3, 32753323, 3, '2026-11-20', '2026-11-26', 'el pana esta de permiso ps'),
 (4, 12345678, 3, '2026-11-22', '2026-11-25', 'porque si ps'),
-(5, 61235653, 2, '2026-11-22', NULL, 'vacaciones indefinidas');
+(5, 61235653, 2, '2026-11-22', NULL, 'vacaciones indefinidas'),
+(6, 32270636, 4, '2026-12-04', '2027-01-12', 'azsAS'),
+(7, 32270636, 2, '2026-11-26', NULL, 'porque si ps'),
+(8, 12345678, 3, '2026-12-01', '2026-12-25', 'no se no se');
 
 -- --------------------------------------------------------
 
@@ -205,7 +251,9 @@ CREATE TABLE `parroquias` (
 
 INSERT INTO `parroquias` (`id_parroquia`, `nombre_parroquia`, `id_municipio_fk`) VALUES
 (1, 'San Simon', 5),
-(2, 'Bello monte', 6);
+(2, 'Bello monte', 6),
+(3, 'Boqueron', 5),
+(4, 'los corozos', 7);
 
 -- --------------------------------------------------------
 
@@ -278,11 +326,13 @@ CREATE TABLE `trabajadores` (
 INSERT INTO `trabajadores` (`cedula_trabajador`, `nombres`, `apellidos`, `fecha_nacimiento`, `telefono`, `correo`, `sexo`, `direccion`, `id_departamento_fk`, `id_estado_laboral_fk`, `id_centro_votacion_fk`) VALUES
 (123, 'doris', 'farias5', '1999-12-30', '04264840997', 'dorisisidra8@gmail.com', 'Femenino', 'fr', 3, 3, 4),
 (12345533, 'Carlos', 'Macallo', '2001-09-07', '0416-8218373', 'carlos@gmail.com', 'Masculino', 'los guaritos', 4, 2, 7),
-(12345678, 'juan', 'andres', '1900-01-02', '123-12345', 'juansito@gmail.com', 'Masculino', 'por ahi', 4, 2, 2),
+(12345678, 'juan', 'andres', '1900-12-13', '123-12345', 'juansito@gmail.com', 'Masculino', 'por ahi', 4, 2, 12),
+(21323232, 'Karina', 'Perez', '1976-10-21', '0412-21323123', 'yuslen@gmail.com', 'Femenino', 'la puente', 5, 4, 3),
+(21414312, 'Alfredo', 'Reyes', '1988-11-09', '0412-21323343', 'alfredo@gmail.com', 'Masculino', 'complejo paramaconi', 5, 5, 6),
 (31776780, 'Ángel', 'Malavé', '2006-11-18', '0412-1234567', 'angel@gmail.com', 'Masculino', 'las Cocuizas', 4, 2, 2),
-(32270636, 'Rolando Alfonzo', 'Reyes Perez', '2006-11-18', '04128335530', 'alfonzoreyes72@gmail.com', 'Masculino', 'Invasión de la Puente, Calle 10', 4, 2, 3),
+(32270636, 'Rolando Alfonzo', 'Reyes Perez', '2006-11-18', '12345678911', 'alfonzoreyes72@gmail.com', 'Masculino', 'Invasión de la Puente, Calle 10', 4, 2, 3),
 (32753323, 'Jesús', 'López', '2006-11-18', '0412-1234567', 'jesus@gmail.com', 'Masculino', 'El Elevado de Maturín', 3, 2, 2),
-(61235653, 'Maria', 'Lopez', '1996-05-23', '0412-1234567', 'Maria@gmial.com', 'Femenino', 'el centro', 3, 2, 2),
+(61235653, 'Maria', 'Lopez', '1996-12-12', '0412-1234567', 'Maria@gmial.com', 'Femenino', 'el centro', 3, 2, 2),
 (338614649, 'YUSLEN ANTONELA', 'FACURE PEREZ', '2010-10-10', '04128614649', '', 'Femenino', 'la libertad', 4, 3, 3);
 
 -- --------------------------------------------------------
@@ -307,12 +357,11 @@ CREATE TABLE `usuarios` (
 --
 
 INSERT INTO `usuarios` (`id_usuario`, `nombre_usuario`, `contraseña`, `cedula_trabajador_fk`, `id_rol_fk`, `ultimo_acceso`, `bloqueado`, `en_linea`) VALUES
-(1, 'Rolando', '1234', 32270636, 1, '2026-11-21 22:42:19', 0, 0),
-(2, 'Jesus', '1234', 32753323, 2, '2026-11-21 22:33:14', 0, 0),
-(3, 'Angel', '1234', 31776780, 3, '2026-11-19 11:16:40', 0, 0),
+(1, 'Rolando', '1234', 32270636, 1, '2026-12-11 22:13:05', 0, 0),
+(2, 'Jesus', '1234', 32753323, 2, '2026-12-11 22:13:45', 0, 0),
+(3, 'Angel', '1234', 31776780, 3, '2026-12-11 22:15:51', 0, 0),
 (6, 'maria', '1234', 61235653, 3, NULL, 0, 0),
-(7, 'carlos', '1234', 12345533, 2, NULL, 0, 0),
-(8, 'juan', '1234', 12345678, 2, NULL, 0, 0);
+(8, 'juan', '1234', 12345678, 2, '2026-11-26 09:24:55', 0, 0);
 
 --
 -- Índices para tablas volcadas
@@ -323,6 +372,7 @@ INSERT INTO `usuarios` (`id_usuario`, `nombre_usuario`, `contraseña`, `cedula_t
 --
 ALTER TABLE `asistencias`
   ADD PRIMARY KEY (`id_asistencia`),
+  ADD UNIQUE KEY `uq_asistencia` (`cedula_trabajador_fk`,`fecha`),
   ADD KEY `cedula_trabajador_fk` (`cedula_trabajador_fk`);
 
 --
@@ -349,6 +399,13 @@ ALTER TABLE `estados`
 --
 ALTER TABLE `estados_laborales`
   ADD PRIMARY KEY (`id_estado_laboral`);
+
+--
+-- Indices de la tabla `horarios_trabajadores`
+--
+ALTER TABLE `horarios_trabajadores`
+  ADD PRIMARY KEY (`id_horario`),
+  ADD UNIQUE KEY `uq_horario_trabajador` (`cedula_trabajador_fk`);
 
 --
 -- Indices de la tabla `incidencias`
@@ -415,19 +472,19 @@ ALTER TABLE `usuarios`
 -- AUTO_INCREMENT de la tabla `asistencias`
 --
 ALTER TABLE `asistencias`
-  MODIFY `id_asistencia` int(11) NOT NULL AUTO_INCREMENT;
+  MODIFY `id_asistencia` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=9;
 
 --
 -- AUTO_INCREMENT de la tabla `centros_votacion`
 --
 ALTER TABLE `centros_votacion`
-  MODIFY `id_centro_votacion` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=11;
+  MODIFY `id_centro_votacion` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=13;
 
 --
 -- AUTO_INCREMENT de la tabla `departamentos`
 --
 ALTER TABLE `departamentos`
-  MODIFY `id_departamento` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=5;
+  MODIFY `id_departamento` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=6;
 
 --
 -- AUTO_INCREMENT de la tabla `estados`
@@ -439,7 +496,13 @@ ALTER TABLE `estados`
 -- AUTO_INCREMENT de la tabla `estados_laborales`
 --
 ALTER TABLE `estados_laborales`
-  MODIFY `id_estado_laboral` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=4;
+  MODIFY `id_estado_laboral` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=6;
+
+--
+-- AUTO_INCREMENT de la tabla `horarios_trabajadores`
+--
+ALTER TABLE `horarios_trabajadores`
+  MODIFY `id_horario` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=2;
 
 --
 -- AUTO_INCREMENT de la tabla `incidencias`
@@ -451,19 +514,19 @@ ALTER TABLE `incidencias`
 -- AUTO_INCREMENT de la tabla `municipios`
 --
 ALTER TABLE `municipios`
-  MODIFY `id_municipio` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=7;
+  MODIFY `id_municipio` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=8;
 
 --
 -- AUTO_INCREMENT de la tabla `novedades_operativas`
 --
 ALTER TABLE `novedades_operativas`
-  MODIFY `id_novedad` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=6;
+  MODIFY `id_novedad` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=9;
 
 --
 -- AUTO_INCREMENT de la tabla `parroquias`
 --
 ALTER TABLE `parroquias`
-  MODIFY `id_parroquia` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=3;
+  MODIFY `id_parroquia` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=5;
 
 --
 -- AUTO_INCREMENT de la tabla `roles`
@@ -492,6 +555,12 @@ ALTER TABLE `asistencias`
 --
 ALTER TABLE `centros_votacion`
   ADD CONSTRAINT `centros_votacion_ibfk_1` FOREIGN KEY (`id_parroquia_fk`) REFERENCES `parroquias` (`id_parroquia`) ON DELETE CASCADE ON UPDATE CASCADE;
+
+--
+-- Filtros para la tabla `horarios_trabajadores`
+--
+ALTER TABLE `horarios_trabajadores`
+  ADD CONSTRAINT `horarios_trabajadores_fk` FOREIGN KEY (`cedula_trabajador_fk`) REFERENCES `trabajadores` (`cedula_trabajador`) ON DELETE CASCADE ON UPDATE CASCADE;
 
 --
 -- Filtros para la tabla `municipios`

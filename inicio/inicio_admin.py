@@ -464,7 +464,7 @@ class VentanaInicioAdmin(QWidget):
         lh.setContentsMargins(20, 16, 14, 16)
         lh.setSpacing(10)
 
-        lbl_titulo_hist = QLabel("Historial de asistencias")
+        lbl_titulo_hist = QLabel("Historial de ingresos")
         lbl_titulo_hist.setStyleSheet("font-size: 16px; font-weight: bold; color: #2c2c2c; border: none; background: transparent;")
         lh.addWidget(lbl_titulo_hist)
 

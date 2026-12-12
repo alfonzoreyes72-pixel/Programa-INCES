@@ -5,7 +5,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QGraphicsDropShadowEffect, QFrame, QLineEdit
 )
 from PyQt6.QtSvgWidgets import QSvgWidget
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QEvent
 from PyQt6.QtGui import QColor, QPixmap
 
 from modales.ventana_error import VentanaError
@@ -48,6 +48,9 @@ class VentanaLogin(QMainWindow):
 
         self.setWindowTitle("Sistema INCES")
         self.resize(900, 600)
+
+        # Indica que Enter fue presionado dentro de los campos de login
+        self._enter_presionado = False
 
         # --- Contenedor Principal ---
         self.widget_central = QWidget()
@@ -149,6 +152,10 @@ class VentanaLogin(QMainWindow):
                 background-color: #3150ff;
                 border: 2px solid #3150ff;
             }
+            QPushButton:pressed {
+                background-color: #3150ff;
+                border: 2px solid #3150ff;
+            }
         """
 
         self.label_login = QLabel("Login")
@@ -189,6 +196,10 @@ class VentanaLogin(QMainWindow):
         self.btn_ingresar.clicked.connect(self.validar_usuario)
         self.panel_layout.addWidget(self.btn_ingresar, alignment=Qt.AlignmentFlag.AlignCenter)
 
+        # Atajos de teclado en los campos: Enter (ilumina e ingresa) y flechas arriba/abajo
+        self.txt_usuario.installEventFilter(self)
+        self.txt_contraseña.installEventFilter(self)
+
         self.panel_layout.addSpacing(15)
 
         self.btn_registrar = QPushButton("Registrar")
@@ -212,6 +223,44 @@ class VentanaLogin(QMainWindow):
 
         self.right_layout.addWidget(self.login_panel)
         self.layout_principal.addWidget(self.right_container, stretch=1)
+
+    def eventFilter(self, objeto, evento):
+        """Atajos de teclado para los campos de usuario y contraseña."""
+        if objeto in (self.txt_usuario, self.txt_contraseña):
+            tipo = evento.type()
+
+            if tipo == QEvent.Type.KeyPress:
+                tecla = evento.key()
+
+                # Enter: el botón se ilumina mientras la tecla esté presionada
+                if tecla in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                    if not evento.isAutoRepeat():
+                        self._enter_presionado = True
+                        self.btn_ingresar.setDown(True)
+                    return True
+
+                # Flecha abajo: del usuario a la contraseña
+                if tecla == Qt.Key.Key_Down and objeto is self.txt_usuario:
+                    self.txt_contraseña.setFocus()
+                    return True
+
+                # Flecha arriba: de la contraseña al usuario
+                if tecla == Qt.Key.Key_Up and objeto is self.txt_contraseña:
+                    self.txt_usuario.setFocus()
+                    return True
+
+            elif tipo == QEvent.Type.KeyRelease:
+                tecla = evento.key()
+
+                # Al soltar Enter se apaga la iluminación y se realiza el ingreso
+                if tecla in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                    if not evento.isAutoRepeat() and self._enter_presionado:
+                        self._enter_presionado = False
+                        self.btn_ingresar.setDown(False)
+                        self.btn_ingresar.click()
+                    return True
+
+        return super().eventFilter(objeto, evento)
 
     def validar_usuario(self):
         usuario = self.txt_usuario.text().strip()

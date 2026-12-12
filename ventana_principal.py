@@ -9,6 +9,7 @@ from PyQt6.QtGui import QColor, QPixmap, QIcon
 from PyQt6.QtCore import Qt, QTimer
 
 from inicio.ventana_inicio import VentanaInicio
+from inicio.inicio_recursos_humanos import VentanaInicioRecursosHumanos
 from inicio.inicio_admin import VentanaInicioAdmin
 from perfil.ventana_perfil import VentanaPerfil
 from usuarios.ventana_usuarios import VentanaUsuarios
@@ -284,13 +285,17 @@ class VentanaPrincipal(QMainWindow):
             return vista_admin
 
         if "recursos humanos" in rol_norm:
-            # TODO: reemplazar por VentanaInicioRRHH cuando se cree esa vista
-            return VentanaInicio()
+            vista_rrhh = VentanaInicioRecursosHumanos(
+                id_usuario=self.id_usuario,
+                nombre_usuario=self._obtener_nombre_usuario(),
+                modo_prueba=False,
+            )
+            vista_rrhh.buscar_trabajador_solicitado.connect(
+                lambda _texto: self.cambiar_pagina(3, self.btn_trabajadores)
+            )
+            return vista_rrhh
 
-        if "secretari" in rol_norm:
-            # TODO: reemplazar por VentanaInicioSecretario cuando se cree esa vista
-            return VentanaInicio()
-
+        # Secretario y los demás roles mantienen el inicio predeterminado.
         return VentanaInicio()
 
     def _establecer_estado_linea(self, en_linea):

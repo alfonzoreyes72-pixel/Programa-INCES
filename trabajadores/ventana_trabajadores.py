@@ -320,7 +320,10 @@ class VentanaTrabajadores(QWidget):
         self.card_total = TarjetaMetricaInteractiva("Total Trabajadores", "0", "#163e7a", "todos")
         self.card_total.cliqueada.connect(self.cambiar_filtro_metrica)
 
-        self.card_fijo = TarjetaMetricaInteractiva("Contrato Fijo", "0", "#235299", "fijo")
+        self.card_activos = TarjetaMetricaInteractiva("Trabajadores Activos", "0", "#1d4b8f", "activos")
+        self.card_activos.cliqueada.connect(self.cambiar_filtro_metrica)
+
+        self.card_fijo = TarjetaMetricaInteractiva("Trabajadores Fijos", "0", "#235299", "fijo")
         self.card_fijo.cliqueada.connect(self.cambiar_filtro_metrica)
 
         self.card_foraneos = TarjetaMetricaInteractiva("Votantes Foráneos", "0", "#3b6ba3", "foraneos")
@@ -328,12 +331,14 @@ class VentanaTrabajadores(QWidget):
 
         self.tarjetas_metricas = {
             "todos": self.card_total,
+            "activos": self.card_activos,
             "fijo": self.card_fijo,
             "foraneos": self.card_foraneos,
         }
         self._sincronizar_tarjetas_metricas()
 
         layout_tarjetas.addWidget(self.card_total)
+        layout_tarjetas.addWidget(self.card_activos)
         layout_tarjetas.addWidget(self.card_fijo)
         layout_tarjetas.addWidget(self.card_foraneos)
         layout_izq.addLayout(layout_tarjetas)
@@ -578,10 +583,12 @@ class VentanaTrabajadores(QWidget):
 
     def _actualizar_titulo_lista(self):
         base = "Listado de trabajadores"
-        if self.filtro_actual == "foraneos":
-            base = "Listado de trabajadores - Votantes Foráneos"
+        if self.filtro_actual == "activos":
+            base = "Listado de trabajadores - Trabajadores Activos"
         elif self.filtro_actual == "fijo":
-            base = "Listado de trabajadores - Contrato Fijo"
+            base = "Listado de trabajadores - Trabajadores Fijos"
+        elif self.filtro_actual == "foraneos":
+            base = "Listado de trabajadores - Votantes Foráneos"
 
         if self.criterio_lista == "retirados":
             self.lbl_titulo_lista.setText(f"{base} - Retirados")
@@ -641,16 +648,29 @@ class VentanaTrabajadores(QWidget):
                 res_total = cursor.fetchone()
                 self.card_total.lbl_val.setText(str(res_total['total'] if res_total else 0))
 
-                cursor.execute("SELECT COUNT(*) AS total FROM trabajadores t JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral WHERE el.descripcion_estado LIKE '%fijo%'")
+                cursor.execute("""
+                    SELECT COUNT(*) AS total
+                    FROM trabajadores t
+                    LEFT JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
+                    WHERE LOWER(COALESCE(el.descripcion_estado, '')) NOT LIKE '%jubilado%'
+                      AND LOWER(COALESCE(el.descripcion_estado, '')) NOT LIKE '%retirado%'
+                """)
+                res_activos = cursor.fetchone()
+                self.card_activos.lbl_val.setText(str(res_activos['total'] if res_activos else 0))
+
+                cursor.execute("SELECT COUNT(*) AS total FROM trabajadores t JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral WHERE LOWER(el.descripcion_estado) LIKE '%fijo%'")
                 res_fijo = cursor.fetchone()
                 self.card_fijo.lbl_val.setText(str(res_fijo['total'] if res_fijo else 0))
 
                 sql_foraneos = """
                     SELECT COUNT(*) AS total FROM trabajadores t
+                    LEFT JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
                     JOIN centros_votacion cv ON t.id_centro_votacion_fk = cv.id_centro_votacion
                     JOIN parroquias p ON cv.id_parroquia_fk = p.id_parroquia
                     JOIN municipios m ON p.id_municipio_fk = m.id_municipio
-                    WHERE LOWER(m.nombre_municipio) NOT LIKE '%maturín%' AND LOWER(m.nombre_municipio) NOT LIKE '%maturin%'
+                    WHERE LOWER(COALESCE(el.descripcion_estado, '')) NOT LIKE '%retirado%'
+                      AND LOWER(m.nombre_municipio) NOT LIKE '%maturín%'
+                      AND LOWER(m.nombre_municipio) NOT LIKE '%maturin%'
                 """
                 cursor.execute(sql_foraneos)
                 res_foraneos = cursor.fetchone()
@@ -737,8 +757,10 @@ class VentanaTrabajadores(QWidget):
 
                 params = []
 
-                if self.filtro_actual == "foraneos":
-                    sql += " AND (LOWER(m.nombre_municipio) NOT LIKE '%maturín%' AND LOWER(m.nombre_municipio) NOT LIKE '%maturin%')"
+                if self.filtro_actual == "activos":
+                    sql += " AND LOWER(COALESCE(el.descripcion_estado, '')) NOT LIKE '%jubilado%' AND LOWER(COALESCE(el.descripcion_estado, '')) NOT LIKE '%retirado%'"
+                elif self.filtro_actual == "foraneos":
+                    sql += " AND LOWER(COALESCE(el.descripcion_estado, '')) NOT LIKE '%retirado%' AND (LOWER(m.nombre_municipio) NOT LIKE '%maturín%' AND LOWER(m.nombre_municipio) NOT LIKE '%maturin%')"
                 elif self.filtro_actual == "fijo":
                     sql += " AND LOWER(el.descripcion_estado) LIKE '%fijo%'"
 
