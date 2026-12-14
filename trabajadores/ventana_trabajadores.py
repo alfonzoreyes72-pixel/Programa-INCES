@@ -185,8 +185,11 @@ class FilaTrabajador(QFrame):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(50)
 
+        estado_txt = str(self.datos.get("estado_laboral", "")).lower()
         # Trabajador retirado: fila en rojo pálido y nombre en rojo
-        self.es_retirado = "retirado" in str(self.datos.get("estado_laboral", "")).lower()
+        self.es_retirado = "retirado" in estado_txt
+        # Trabajador jubilado: fila ligeramente subrayada en gris suave que oscurece al pasar el mouse
+        self.es_jubilado = "jubilado" in estado_txt
         self.seleccionada = False
         color_nombre = "#d32f2f" if self.es_retirado else "#333333"
         self.aplicar_estilo()
@@ -205,14 +208,22 @@ class FilaTrabajador(QFrame):
         layout.addWidget(self.lbl_cedula)
 
     def aplicar_estilo(self):
-        """Fila normal, retirada (rojo pálido) y/o seleccionada (borde azul)"""
+        """Fila normal, jubilada (gris suave), retirada (rojo pálido) y/o seleccionada (borde azul)"""
         if self.seleccionada:
-            fondo = "#fdecec" if self.es_retirado else "#eef4fd"
-            fondo_hover = "#fadcdc" if self.es_retirado else "#e6f0ff"
+            if self.es_retirado:
+                fondo, fondo_hover = "#fdecec", "#fadcdc"
+            elif self.es_jubilado:
+                fondo, fondo_hover = "#e6eaf2", "#dce2ed"
+            else:
+                fondo, fondo_hover = "#eef4fd", "#e6f0ff"
             borde = "border: 2px solid #0833a2;"
         else:
-            fondo = "#fdecec" if self.es_retirado else "transparent"
-            fondo_hover = "#fadcdc" if self.es_retirado else "#e8ebf0"
+            if self.es_retirado:
+                fondo, fondo_hover = "#fdecec", "#fadcdc"
+            elif self.es_jubilado:
+                fondo, fondo_hover = "#eff1f4", "#e2e6ec"
+            else:
+                fondo, fondo_hover = "transparent", "#e8ebf0"
             borde = "border: none; border-bottom: 1px solid #eaeaea;"
 
         self.setStyleSheet(f"""
@@ -778,6 +789,7 @@ class VentanaTrabajadores(QWidget):
                 trabajadores = cursor.fetchall()
                 cursor.close()
 
+                # Los jubilados permanecen dentro de `trabajadores_normales` en su posición correspondiente
                 trabajadores_normales = [
                     t for t in trabajadores
                     if "retirado" not in str(t.get("estado_laboral", "")).lower()

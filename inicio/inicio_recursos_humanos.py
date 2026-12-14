@@ -467,7 +467,7 @@ class VentanaInicioRecursosHumanos(QWidget):
         fila = QHBoxLayout()
         fila.setSpacing(12)
 
-        self.card_activos = TarjetaMetrica("Trabajadores activos", "0", "0 retirados", "#0833a2")
+        self.card_activos = TarjetaMetrica("Trabajadores activos", "0", "0 jubilados, 0 retirados", "#0833a2")
         self.card_novedades = TarjetaMetrica("Novedades en curso", "0", "0 sin fecha de fin", "#163e7a")
         self.card_foraneos = TarjetaMetrica("Votantes foráneos", "0", "fuera de Maturín", "#3b6ba3")
         self.card_cumpleanos = TarjetaMetrica("Cumpleaños del mes", "0", "sin cumpleaños este mes", "#4d7fc2")
@@ -715,7 +715,7 @@ class VentanaInicioRecursosHumanos(QWidget):
             segmentos = []
             total_trabajadores = 0
             retirados = 0
-            jubilados_o_retirados = 0
+            jubilados = 0
             for f in filas_estados:
                 nombre_est = str(f["estado"]).strip()
                 norm_est = normalizar(nombre_est)
@@ -723,12 +723,12 @@ class VentanaInicioRecursosHumanos(QWidget):
                 total_trabajadores += cant
                 if "retirad" in norm_est:
                     retirados += cant
-                if "retirad" in norm_est or "jubilad" in norm_est:
-                    jubilados_o_retirados += cant
+                if "jubilad" in norm_est:
+                    jubilados += cant
                 segmentos.append((nombre_est, cant, mapa_colores[nombre_est]))
 
-            activos = max(0, total_trabajadores - jubilados_o_retirados)
-            self.card_activos.actualizar(activos, f"{retirados} retirados")
+            activos = max(0, total_trabajadores - jubilados - retirados)
+            self.card_activos.actualizar(activos, f"{jubilados} jubilados, {retirados} retirados")
             self.grafico_pastel.set_datos(segmentos)
             self._actualizar_leyenda_estados(segmentos)
 
@@ -793,13 +793,14 @@ class VentanaInicioRecursosHumanos(QWidget):
     def _cargar_datos_prueba(self):
         hoy = date.today()
         self.lbl_fecha.setText(fecha_larga_es(hoy))
-        self.card_activos.actualizar(50, "2 retirados")
+        self.card_activos.actualizar(50, "3 jubilados, 2 retirados")
         self.card_novedades.actualizar(3, "1 sin fecha de fin")
         self.card_foraneos.actualizar(8, "fuera de Maturín")
 
         estados_demo = [
             ("Trabajador fijo", 38),
             ("Contratado", 12),
+            ("Jubilado", 3),
             ("Retirado", 2),
         ]
         mapa_colores = generar_colores_estados([nom for nom, _ in estados_demo])

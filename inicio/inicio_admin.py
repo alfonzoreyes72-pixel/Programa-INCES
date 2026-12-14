@@ -372,7 +372,7 @@ class VentanaInicioAdmin(QWidget):
         fila = QHBoxLayout()
         fila.setSpacing(12)
 
-        self.card_activos = TarjetaMetrica("Trabajadores activos", "0", "0 retirados", "#0833a2")
+        self.card_activos = TarjetaMetrica("Trabajadores activos", "0", "0 jubilados, 0 retirados", "#0833a2")
         self.card_asistencia = TarjetaMetrica("Asistencia de hoy", "0 %", "0 de 0 presentes", "#163e7a")
         self.card_novedades = TarjetaMetrica("Novedades en curso", "0", "0 sin fecha de fin", "#3b6ba3")
         self.card_usuarios = TarjetaMetrica("Usuarios en línea", "0", "de 0 cuentas", "#4d7fc2")
@@ -666,26 +666,32 @@ class VentanaInicioAdmin(QWidget):
             segmentos = []
             total_trabajadores = 0
             retirados = 0
+            jubilados = 0
             for f in filas_estados:
                 nombre_est = str(f["estado"]).strip()
+                norm_est = normalizar(nombre_est)
                 cant = int(f["cantidad"] or 0)
                 total_trabajadores += cant
-                if "retirad" in normalizar(nombre_est):
+                if "retirad" in norm_est:
                     retirados += cant
+                if "jubilad" in norm_est:
+                    jubilados += cant
                 segmentos.append((nombre_est, cant, mapa_colores[nombre_est]))
 
-            activos = max(0, total_trabajadores - retirados)
-            self.card_activos.actualizar(activos, f"{retirados} retirados")
+            activos = max(0, total_trabajadores - jubilados - retirados)
+            self.card_activos.actualizar(activos, f"{jubilados} jubilados, {retirados} retirados")
             self.grafico_pastel.set_datos(segmentos)
             self._actualizar_leyenda_estados(segmentos)
 
-            # 2. Asistencia de hoy (solo trabajadores activos, excluyendo Retirado)
+            # 2. Asistencia de hoy (solo trabajadores activos, excluyendo Retirado y Jubilado)
             cursor.execute("""
                 SELECT COUNT(DISTINCT a.cedula_trabajador_fk) AS presentes
                 FROM asistencias a
                 JOIN trabajadores t ON a.cedula_trabajador_fk = t.cedula_trabajador
                 JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
-                WHERE a.fecha = %s AND LOWER(el.descripcion_estado) NOT LIKE '%retirad%'
+                WHERE a.fecha = %s
+                  AND LOWER(COALESCE(el.descripcion_estado, '')) NOT LIKE '%retirad%'
+                  AND LOWER(COALESCE(el.descripcion_estado, '')) NOT LIKE '%jubilad%'
             """, (hoy,))
             presentes_hoy = int((cursor.fetchone() or {}).get("presentes") or 0)
             porc_asistencia = round((presentes_hoy / activos) * 100) if activos > 0 else 0
@@ -738,13 +744,14 @@ class VentanaInicioAdmin(QWidget):
     def _cargar_datos_prueba(self):
         hoy = date.today()
         self.lbl_fecha.setText(fecha_larga_es(hoy))
-        self.card_activos.actualizar(6, "2 retirados")
+        self.card_activos.actualizar(6, "1 jubilados, 2 retirados")
         self.card_asistencia.actualizar("67 %", "4 de 6 presentes")
         self.card_novedades.actualizar(3, "2 sin fecha de fin")
         self.card_usuarios.actualizar(1, "de 6 cuentas")
 
         estados_demo = [
             ("Trabajador fijo", 6),
+            ("Jubilado", 1),
             ("Retirado", 2),
         ]
         mapa_colores = generar_colores_estados([nom for nom, _ in estados_demo])
