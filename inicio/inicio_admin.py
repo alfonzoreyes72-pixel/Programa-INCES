@@ -7,9 +7,9 @@ from datetime import date, datetime
 
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame,
-    QLineEdit, QPushButton, QLabel, QScrollArea, QSizePolicy
+    QLineEdit, QPushButton, QLabel, QScrollArea, QSizePolicy, QCompleter
 )
-from PyQt6.QtCore import Qt, QRectF, QSize, pyqtSignal
+from PyQt6.QtCore import Qt, QRectF, QSize, pyqtSignal, QStringListModel
 from PyQt6.QtGui import QPainter, QColor, QFont, QPen, QIcon, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
 
@@ -279,16 +279,16 @@ class VentanaInicioAdmin(QWidget):
     Pantalla de inicio para el rol Administrador, conectada al esquema `inces`.
     """
     buscar_trabajador_solicitado = pyqtSignal(str)
-    # Compatibilidad temporal con ventana_principal.py: no crea ni muestra
-    # un botón de reportes; permite que la conexión antigua no provoque
-    # un AttributeError mientras se actualiza también ese archivo.
-    abrir_reportes_solicitado = pyqtSignal()
+    abrir_reportes_solicitado = pyqtSignal()  # Compatibilidad con VentanaPrincipal
 
     def __init__(self, parent=None, id_usuario=None, nombre_usuario="Rolando", modo_prueba=False):
         super().__init__(parent)
         self.id_usuario = id_usuario
         self.nombre_usuario = nombre_usuario
         self.modo_prueba = modo_prueba
+        self._catalogo_trabajadores = []
+        self._mapa_sugerencias_trabajadores = {}
+        self._ultima_cedula_emitida = None
 
         self.setObjectName("vistaInicioAdmin")
         self.setStyleSheet("QWidget#vistaInicioAdmin { background: transparent; }")
@@ -361,6 +361,16 @@ class VentanaInicioAdmin(QWidget):
         icono_lupa = cargar_icono_svg(["icono-lupa", "iconolupa"], 16)
         if icono_lupa:
             self.txt_buscar_trabajador.addAction(icono_lupa, QLineEdit.ActionPosition.LeadingPosition)
+        # Autocompletado local: la consulta a MySQL se hace al cargar/mostrar Inicio,
+        # no en cada pulsación. Cada sugerencia conserva la cédula como identificador único.
+        self.modelo_sugerencias_trabajadores = QStringListModel(self)
+        self.completer_trabajadores = QCompleter(self.modelo_sugerencias_trabajadores, self)
+        self.completer_trabajadores.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.completer_trabajadores.setFilterMode(Qt.MatchFlag.MatchContains)
+        self.completer_trabajadores.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        self.txt_buscar_trabajador.setCompleter(self.completer_trabajadores)
+        self.txt_buscar_trabajador.textEdited.connect(self._filtrar_sugerencias_trabajadores)
+        self.completer_trabajadores.activated[str].connect(self._seleccionar_sugerencia_trabajador)
         self.txt_buscar_trabajador.returnPressed.connect(self._al_buscar_trabajador)
 
         layout.addLayout(izq, stretch=1)
@@ -372,7 +382,7 @@ class VentanaInicioAdmin(QWidget):
         fila = QHBoxLayout()
         fila.setSpacing(12)
 
-        self.card_activos = TarjetaMetrica("Trabajadores activos", "0", "0 jubilados, 0 retirados", "#0833a2")
+        self.card_activos = TarjetaMetrica("Trabajadores activos", "0", "0 retirados", "#0833a2")
         self.card_asistencia = TarjetaMetrica("Asistencia de hoy", "0 %", "0 de 0 presentes", "#163e7a")
         self.card_novedades = TarjetaMetrica("Novedades en curso", "0", "0 sin fecha de fin", "#3b6ba3")
         self.card_usuarios = TarjetaMetrica("Usuarios en línea", "0", "de 0 cuentas", "#4d7fc2")
@@ -400,9 +410,9 @@ class VentanaInicioAdmin(QWidget):
 
         botones_config = [
             ("Agregar trabajador", ["icono-trabajadores", "iconotrabajadores"], self._abrir_agregar_trabajador),
-            ("Registrar usuario", ["icono-usuarios", "iconousuarios"], self._abrir_registrar_usuario),
-            ("Agregar centro", ["icono-votacion", "iconovotacion"], self._abrir_agregar_centro),
+            ("Registrar asistencia", ["icono-asistencias", "iconoasistencias"], self._abrir_registrar_asistencia),
             ("Nueva novedad", ["icono-operativas", "icononovedad", "iconooperativas"], self._abrir_nueva_novedad),
+            ("Agregar centro", ["icono-votacion", "iconovotacion"], self._abrir_agregar_centro),
         ]
         for texto_btn, candidatos_icono, slot in botones_config:
             icono = cargar_icono_svg(candidatos_icono, 18)
@@ -464,7 +474,7 @@ class VentanaInicioAdmin(QWidget):
         lh.setContentsMargins(20, 16, 14, 16)
         lh.setSpacing(10)
 
-        lbl_titulo_hist = QLabel("Historial de ingresos")
+        lbl_titulo_hist = QLabel("Historial de asistencias")
         lbl_titulo_hist.setStyleSheet("font-size: 16px; font-weight: bold; color: #2c2c2c; border: none; background: transparent;")
         lh.addWidget(lbl_titulo_hist)
 
@@ -636,6 +646,7 @@ class VentanaInicioAdmin(QWidget):
             self._cargar_datos_prueba()
             return
 
+        self._cargar_catalogo_trabajadores()
         try:
             conexion = GestorBD().obtener_conexion()
             if not conexion:
@@ -666,32 +677,26 @@ class VentanaInicioAdmin(QWidget):
             segmentos = []
             total_trabajadores = 0
             retirados = 0
-            jubilados = 0
             for f in filas_estados:
                 nombre_est = str(f["estado"]).strip()
-                norm_est = normalizar(nombre_est)
                 cant = int(f["cantidad"] or 0)
                 total_trabajadores += cant
-                if "retirad" in norm_est:
+                if "retirad" in normalizar(nombre_est):
                     retirados += cant
-                if "jubilad" in norm_est:
-                    jubilados += cant
                 segmentos.append((nombre_est, cant, mapa_colores[nombre_est]))
 
-            activos = max(0, total_trabajadores - jubilados - retirados)
-            self.card_activos.actualizar(activos, f"{jubilados} jubilados, {retirados} retirados")
+            activos = max(0, total_trabajadores - retirados)
+            self.card_activos.actualizar(activos, f"{retirados} retirados")
             self.grafico_pastel.set_datos(segmentos)
             self._actualizar_leyenda_estados(segmentos)
 
-            # 2. Asistencia de hoy (solo trabajadores activos, excluyendo Retirado y Jubilado)
+            # 2. Asistencia de hoy (solo trabajadores activos, excluyendo Retirado)
             cursor.execute("""
                 SELECT COUNT(DISTINCT a.cedula_trabajador_fk) AS presentes
                 FROM asistencias a
                 JOIN trabajadores t ON a.cedula_trabajador_fk = t.cedula_trabajador
                 JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
-                WHERE a.fecha = %s
-                  AND LOWER(COALESCE(el.descripcion_estado, '')) NOT LIKE '%retirad%'
-                  AND LOWER(COALESCE(el.descripcion_estado, '')) NOT LIKE '%jubilad%'
+                WHERE a.fecha = %s AND LOWER(el.descripcion_estado) NOT LIKE '%retirad%'
             """, (hoy,))
             presentes_hoy = int((cursor.fetchone() or {}).get("presentes") or 0)
             porc_asistencia = round((presentes_hoy / activos) * 100) if activos > 0 else 0
@@ -744,14 +749,13 @@ class VentanaInicioAdmin(QWidget):
     def _cargar_datos_prueba(self):
         hoy = date.today()
         self.lbl_fecha.setText(fecha_larga_es(hoy))
-        self.card_activos.actualizar(6, "1 jubilados, 2 retirados")
+        self.card_activos.actualizar(6, "2 retirados")
         self.card_asistencia.actualizar("67 %", "4 de 6 presentes")
         self.card_novedades.actualizar(3, "2 sin fecha de fin")
         self.card_usuarios.actualizar(1, "de 6 cuentas")
 
         estados_demo = [
             ("Trabajador fijo", 6),
-            ("Jubilado", 1),
             ("Retirado", 2),
         ]
         mapa_colores = generar_colores_estados([nom for nom, _ in estados_demo])
@@ -769,11 +773,118 @@ class VentanaInicioAdmin(QWidget):
         ]
         self._poblar_historial_conexiones(conexiones_demo, hoy)
 
-    # ==================== ACCIONES (VENTANAS MODALES DEL PROYECTO) ====================
+    # ==================== BUSCADOR DE TRABAJADORES ====================
+    @staticmethod
+    def _normalizar_busqueda(texto):
+        texto = unicodedata.normalize("NFD", str(texto or ""))
+        return "".join(c for c in texto if unicodedata.category(c) != "Mn").casefold().strip()
+
+    @staticmethod
+    def _solo_digitos(texto):
+        return "".join(c for c in str(texto or "") if c.isdigit())
+
+    def _cargar_catalogo_trabajadores(self):
+        """Carga nombres y cédulas una sola vez por actualización de Inicio."""
+        if GestorBD is None:
+            return
+        conexion = None
+        cursor = None
+        try:
+            conexion = GestorBD().obtener_conexion()
+            if not conexion:
+                return
+            cursor = conexion.cursor(dictionary=True)
+            cursor.execute("""
+                SELECT cedula_trabajador AS cedula,
+                       TRIM(CONCAT(COALESCE(nombres, ''), ' ', COALESCE(apellidos, ''))) AS nombre
+                FROM trabajadores
+                ORDER BY nombres ASC, apellidos ASC, cedula_trabajador ASC
+            """)
+            catalogo = []
+            mapa = {}
+            for fila in cursor.fetchall():
+                cedula = str(fila.get("cedula", "")).strip()
+                nombre = str(fila.get("nombre", "")).strip()
+                if not cedula:
+                    continue
+                etiqueta = f"{nombre or 'Sin nombre'}  —  C.I. {cedula}"
+                catalogo.append({
+                    "cedula": cedula,
+                    "nombre": nombre,
+                    "etiqueta": etiqueta,
+                    "nombre_norm": self._normalizar_busqueda(nombre),
+                    "cedula_digitos": self._solo_digitos(cedula),
+                })
+                mapa[etiqueta] = cedula
+            self._catalogo_trabajadores = catalogo
+            self._mapa_sugerencias_trabajadores = mapa
+            self.modelo_sugerencias_trabajadores.setStringList([x["etiqueta"] for x in catalogo])
+        except Exception as e:
+            print(f"Error al cargar sugerencias de trabajadores: {e}")
+        finally:
+            try:
+                if cursor:
+                    cursor.close()
+            except Exception:
+                pass
+            try:
+                if conexion:
+                    conexion.close()
+            except Exception:
+                pass
+
+    def _coincidencias_busqueda(self, texto):
+        consulta = self._normalizar_busqueda(texto)
+        digitos = self._solo_digitos(texto)
+        if not consulta:
+            return []
+        coincidencias = []
+        for trabajador in self._catalogo_trabajadores:
+            coincide_nombre = consulta in trabajador["nombre_norm"]
+            coincide_cedula = bool(digitos) and digitos in trabajador["cedula_digitos"]
+            if coincide_nombre or coincide_cedula:
+                coincidencias.append(trabajador)
+        return coincidencias
+
+    def _filtrar_sugerencias_trabajadores(self, texto):
+        # Una nueva edición habilita una nueva búsqueda, incluso si coincide
+        # con la cédula que se emitió anteriormente.
+        self._ultima_cedula_emitida = None
+        coincidencias = self._coincidencias_busqueda(texto)
+        etiquetas = [x["etiqueta"] for x in coincidencias]
+        self.modelo_sugerencias_trabajadores.setStringList(etiquetas)
+        if texto.strip() and etiquetas:
+            self.completer_trabajadores.setCompletionPrefix("")
+            self.completer_trabajadores.complete()
+
+    def _emitir_busqueda_trabajador(self, cedula):
+        cedula = str(cedula or "").strip()
+        if not cedula or cedula == self._ultima_cedula_emitida:
+            return
+        self._ultima_cedula_emitida = cedula
+        self.buscar_trabajador_solicitado.emit(cedula)
+
+    def _seleccionar_sugerencia_trabajador(self, etiqueta):
+        cedula = self._mapa_sugerencias_trabajadores.get(str(etiqueta))
+        if cedula:
+            self.txt_buscar_trabajador.setText(str(etiqueta))
+            self._emitir_busqueda_trabajador(cedula)
+
     def _al_buscar_trabajador(self):
         texto = self.txt_buscar_trabajador.text().strip()
-        if texto:
-            self.buscar_trabajador_solicitado.emit(texto)
+        if not texto:
+            return
+
+        # Si se eligió una sugerencia completa, se usa su cédula.
+        cedula = self._mapa_sugerencias_trabajadores.get(texto)
+        if cedula:
+            self._emitir_busqueda_trabajador(cedula)
+            return
+
+        coincidencias = self._coincidencias_busqueda(texto)
+        if coincidencias:
+            # Una coincidencia: abre esa ficha. Varias: Enter abre la primera de la lista.
+            self._emitir_busqueda_trabajador(coincidencias[0]["cedula"])
 
     def _resolver_clase(self, modulos_candidatos, clases_candidatas):
         for mod_nombre in modulos_candidatos:
@@ -798,22 +909,17 @@ class VentanaInicioAdmin(QWidget):
         if dialogo.exec():
             self.cargar_datos()
 
-    def _abrir_registrar_usuario(self):
-        """Abre el formulario de registro ubicado directamente en la carpeta usuarios."""
+    def _abrir_registrar_asistencia(self):
         clase_modal = self._resolver_clase(
-            ["usuarios.registro_usuarios", "usuarios.registrar_usuarios"],
-            ["VentanaRegistroUsuario"],
+            ["asistencias.registro_asistencia", "asistencias.registro_asistencia_2"],
+            ["VentanaRegistroAsistencia"],
         )
         if clase_modal is None:
-            print(
-                "No se encontró VentanaRegistroUsuario. "
-                "Verifica que el archivo esté en 'usuarios/registro_usuarios.py'."
-            )
+            print("No se encontró VentanaRegistroAsistencia en la carpeta 'asistencias'.")
             return
-
         dialogo = clase_modal(
             parent=self.window(),
-            permitir_admin=True,
+            id_usuario=self.id_usuario,
             modo_prueba=self.modo_prueba,
         )
         if dialogo.exec():

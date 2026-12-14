@@ -281,7 +281,7 @@ class VentanaPrincipal(QMainWindow):
                 lambda: self.cambiar_pagina(7, self.btn_reportes)
             )
             vista_admin.buscar_trabajador_solicitado.connect(
-                lambda _texto: self.cambiar_pagina(3, self.btn_trabajadores)
+                self.abrir_trabajador_desde_busqueda
             )
             return vista_admin
 
@@ -296,7 +296,7 @@ class VentanaPrincipal(QMainWindow):
             )
             return vista_rrhh
 
-        if "secretari" in rol_norm:
+        if "secretar" in rol_norm:
             vista_secretaria = VentanaInicioSecretaria(
                 id_usuario=self.id_usuario,
                 nombre_usuario=self._obtener_nombre_usuario(),
@@ -305,13 +305,39 @@ class VentanaPrincipal(QMainWindow):
             vista_secretaria.buscar_trabajador_solicitado.connect(
                 lambda _texto: self.cambiar_pagina(3, self.btn_trabajadores)
             )
-            vista_secretaria.abrir_reportes_solicitado.connect(
-                lambda: self.cambiar_pagina(7, self.btn_reportes)
-            )
             return vista_secretaria
 
         # Los demás roles mantienen el inicio predeterminado.
         return VentanaInicio()
+
+    def abrir_trabajador_desde_busqueda(self, cedula):
+        """Abre Trabajadores y solicita mostrar la ficha por cédula."""
+        cedula = str(cedula or "").strip()
+        if not cedula or not self.permisos.get("trabajadores", False):
+            return
+
+        self.cambiar_pagina(3, self.btn_trabajadores)
+        # Se difiere la operación para permitir que QStackedWidget muestre
+        # Trabajadores y ejecute su showEvent antes de aplicar la búsqueda.
+        QTimer.singleShot(0, lambda c=cedula: self._ejecutar_apertura_trabajador(c))
+
+    def _ejecutar_apertura_trabajador(self, cedula):
+        """Ejecuta la apertura con control de errores para evitar cerrar la app."""
+        try:
+            metodo = getattr(self.pagina_trabajadores, "abrir_trabajador_por_cedula", None)
+            if not callable(metodo):
+                print(
+                    "No se pudo abrir la ficha: falta el método "
+                    "abrir_trabajador_por_cedula() en VentanaTrabajadores."
+                )
+                return
+            metodo(str(cedula))
+        except Exception as error:
+            # Una excepción dentro de un callback Qt puede terminar el proceso;
+            # se captura aquí y se deja el detalle en la consola para depuración.
+            import traceback
+            print(f"Error al abrir la ficha del trabajador {cedula}: {error}")
+            traceback.print_exc()
 
     def _establecer_estado_linea(self, en_linea):
         """Actualiza en_linea (1 o 0) para el usuario actual de forma ligera."""
