@@ -3,7 +3,7 @@
 -- https://www.phpmyadmin.net/
 --
 -- Servidor: 127.0.0.1
--- Tiempo de generación: 12-12-2026 a las 03:35:17
+-- Tiempo de generación: 17-12-2026 a las 04:36:11
 -- Versión del servidor: 10.11.16-MariaDB
 -- Versión de PHP: 8.3.36
 
@@ -48,7 +48,12 @@ INSERT INTO `asistencias` (`id_asistencia`, `cedula_trabajador_fk`, `fecha`, `ho
 (5, 12345533, '2026-12-01', '22:40:08', '22:40:20', NULL, NULL),
 (6, 32753323, '2026-12-02', '16:48:48', '16:48:52', NULL, NULL),
 (7, 12345678, '2026-12-02', '16:49:04', '17:04:25', NULL, NULL),
-(8, 32270636, '2026-12-02', '17:10:09', NULL, NULL, NULL);
+(8, 32270636, '2026-12-02', '17:10:09', NULL, NULL, NULL),
+(9, 32753323, '2026-12-14', '11:52:57', '13:11:49', NULL, NULL),
+(10, 31776780, '2026-12-14', '13:12:00', NULL, NULL, 3),
+(11, 32270636, '2026-12-14', '16:32:36', NULL, NULL, 3),
+(12, 32753323, '2026-12-16', '22:20:39', '22:21:23', NULL, 3),
+(13, 31776780, '2026-12-16', '22:21:12', NULL, NULL, 3);
 
 -- --------------------------------------------------------
 
@@ -125,18 +130,20 @@ INSERT INTO `estados` (`id_estado`, `nombre_estado`) VALUES
 
 CREATE TABLE `estados_laborales` (
   `id_estado_laboral` int(11) NOT NULL,
-  `descripcion_estado` varchar(60) NOT NULL
+  `descripcion_estado` varchar(60) NOT NULL,
+  `color_grafico` varchar(7) DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Volcado de datos para la tabla `estados_laborales`
 --
 
-INSERT INTO `estados_laborales` (`id_estado_laboral`, `descripcion_estado`) VALUES
-(2, 'Trabajador fijo'),
-(3, 'Retirado'),
-(4, 'Contratado'),
-(5, 'Jubilado');
+INSERT INTO `estados_laborales` (`id_estado_laboral`, `descripcion_estado`, `color_grafico`) VALUES
+(2, 'Trabajador fijo', '#4e79a7'),
+(3, 'Retirado', NULL),
+(4, 'Contratado', '#59a14f'),
+(5, 'Jubilado', '#f28e2b'),
+(6, 'Pasante', '#b07aa1');
 
 -- --------------------------------------------------------
 
@@ -228,9 +235,9 @@ INSERT INTO `novedades_operativas` (`id_novedad`, `cedula_trabajador_fk`, `id_in
 (2, 32270636, 1, '2026-11-20', '2026-11-21', 'esta mal mal'),
 (3, 32753323, 3, '2026-11-20', '2026-11-26', 'el pana esta de permiso ps'),
 (4, 12345678, 3, '2026-11-22', '2026-11-25', 'porque si ps'),
-(5, 61235653, 2, '2026-11-22', NULL, 'vacaciones indefinidas'),
+(5, 61235653, 2, '2026-11-22', '2026-12-17', 'vacaciones indefinidas'),
 (6, 32270636, 4, '2026-12-04', '2027-01-12', 'azsAS'),
-(7, 32270636, 2, '2026-11-26', NULL, 'porque si ps'),
+(7, 32270636, 2, '2026-11-26', '2026-12-18', 'porque si ps'),
 (8, 12345678, 3, '2026-12-01', '2026-12-25', 'no se no se');
 
 -- --------------------------------------------------------
@@ -277,7 +284,13 @@ INSERT INTO `privilegios_ventanas` (`id_usuario_fk`, `ventana`, `permitido`) VAL
 (2, 'reportes', 1),
 (2, 'trabajadores', 1),
 (2, 'usuarios', 0),
-(2, 'votacion', 1);
+(2, 'votacion', 1),
+(3, 'asistencias', 1),
+(3, 'operativas', 0),
+(3, 'reportes', 1),
+(3, 'trabajadores', 0),
+(3, 'usuarios', 0),
+(3, 'votacion', 0);
 
 -- --------------------------------------------------------
 
@@ -357,9 +370,9 @@ CREATE TABLE `usuarios` (
 --
 
 INSERT INTO `usuarios` (`id_usuario`, `nombre_usuario`, `contraseña`, `cedula_trabajador_fk`, `id_rol_fk`, `ultimo_acceso`, `bloqueado`, `en_linea`) VALUES
-(1, 'Rolando', '1234', 32270636, 1, '2026-12-11 22:13:05', 0, 0),
-(2, 'Jesus', '1234', 32753323, 2, '2026-12-11 22:13:45', 0, 0),
-(3, 'Angel', '1234', 31776780, 3, '2026-12-11 22:15:51', 0, 0),
+(1, 'Rolando', '1234', 32270636, 1, '2026-12-16 23:35:17', 0, 1),
+(2, 'Jesus', '1234', 32753323, 2, '2026-12-16 23:23:16', 0, 0),
+(3, 'Angel', '1234', 31776780, 3, '2026-12-16 23:21:24', 0, 0),
 (6, 'maria', '1234', 61235653, 3, NULL, 0, 0),
 (8, 'juan', '1234', 12345678, 2, '2026-11-26 09:24:55', 0, 0);
 
@@ -472,7 +485,7 @@ ALTER TABLE `usuarios`
 -- AUTO_INCREMENT de la tabla `asistencias`
 --
 ALTER TABLE `asistencias`
-  MODIFY `id_asistencia` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=9;
+  MODIFY `id_asistencia` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=14;
 
 --
 -- AUTO_INCREMENT de la tabla `centros_votacion`
@@ -496,7 +509,7 @@ ALTER TABLE `estados`
 -- AUTO_INCREMENT de la tabla `estados_laborales`
 --
 ALTER TABLE `estados_laborales`
-  MODIFY `id_estado_laboral` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=6;
+  MODIFY `id_estado_laboral` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=7;
 
 --
 -- AUTO_INCREMENT de la tabla `horarios_trabajadores`

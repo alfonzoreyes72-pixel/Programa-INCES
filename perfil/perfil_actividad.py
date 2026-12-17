@@ -1,5 +1,6 @@
 import os
 import sys
+from datetime import datetime
 from PyQt6.QtWidgets import QApplication, QWidget, QVBoxLayout, QFrame, QLabel
 from PyQt6.QtCore import Qt
 
@@ -16,6 +17,29 @@ except ImportError:
         from ..usuarios.ventana_privilegios import obtener_permisos
     except ImportError:
         from ventana_privilegios import obtener_permisos
+
+ESTILO_DATO = (
+    "font-size: 13px; color: #444444; background: #f4f6f9; "
+    "border: 1px solid #e2e6eb; border-radius: 9px; padding: 10px;"
+)
+
+
+def formatear_duracion(delta):
+    """timedelta -> '1 h 20 min', '35 min' o 'Menos de 1 min'"""
+    minutos = int(delta.total_seconds() // 60)
+    if minutos < 1:
+        return "Menos de 1 min"
+    dias, resto = divmod(minutos, 1440)
+    horas, minutos = divmod(resto, 60)
+    partes = []
+    if dias:
+        partes.append(f"{dias} d")
+    if horas:
+        partes.append(f"{horas} h")
+    if minutos or not partes:
+        partes.append(f"{minutos} min")
+    return " ".join(partes)
+
 
 ETIQUETAS = {
     "usuarios": "Usuarios",
@@ -59,10 +83,7 @@ class PestanaActividad(QWidget):
         self.lbl_ultimo = QLabel("Último acceso: —")
         self.lbl_usuario = QLabel("Usuario: —")
         for lbl in (self.lbl_estado, self.lbl_ultimo, self.lbl_usuario):
-            lbl.setStyleSheet(
-                "font-size: 13px; color: #444444; background: #f4f6f9; "
-                "border: 1px solid #e2e6eb; border-radius: 9px; padding: 10px;"
-            )
+            lbl.setStyleSheet(ESTILO_DATO)
             layout.addWidget(lbl)
 
         subtitulo = QLabel("VENTANAS AUTORIZADAS")
@@ -78,16 +99,18 @@ class PestanaActividad(QWidget):
         )
         layout.addWidget(self.lbl_permisos)
 
-        self.lbl_historial = QLabel(
-            "El historial cronológico de acciones requiere una tabla de auditoría; "
-            "el esquema actual solo permite consultar el último acceso y el estado de sesión."
-        )
-        self.lbl_historial.setWordWrap(True)
-        self.lbl_historial.setStyleSheet(
+        self.lbl_sesion = QLabel("Tiempo en sesión: —")
+        self.lbl_sesion.setStyleSheet(ESTILO_DATO)
+        layout.addWidget(self.lbl_sesion)
+
+        self.lbl_consejo = QLabel("Recuerda cerrar sesión al terminar, sobre todo si compartes el equipo.")
+        self.lbl_consejo.setWordWrap(True)
+        self.lbl_consejo.setStyleSheet(
             "font-size: 11px; color: #163e7a; background: #eaf1fb; "
             "border: 1px solid #b8cbed; border-radius: 9px; padding: 11px;"
         )
-        layout.addWidget(self.lbl_historial)
+        layout.addWidget(self.lbl_consejo)
+
         layout.addStretch()
         raiz.addWidget(tarjeta)
 
@@ -107,7 +130,7 @@ class PestanaActividad(QWidget):
             cursor = conexion.cursor(dictionary=True)
             cursor.execute(
                 """SELECT u.nombre_usuario, u.ultimo_acceso, u.en_linea, u.bloqueado,
-                          r.nombre_rol
+                          NOW() AS ahora, r.nombre_rol
                    FROM usuarios u
                    LEFT JOIN roles r ON r.id_rol = u.id_rol_fk
                    WHERE u.id_usuario = %s LIMIT 1""",
@@ -125,6 +148,12 @@ class PestanaActividad(QWidget):
             else:
                 estado = "Desconectado"
             ultimo = fila.get("ultimo_acceso")
+            ahora = fila.get("ahora")
+            if fila.get("en_linea") and isinstance(ultimo, datetime) and isinstance(ahora, datetime) and ahora >= ultimo:
+                # Se usa la hora del servidor para que no dependa del reloj de este equipo
+                self.lbl_sesion.setText(f"Tiempo en sesión: {formatear_duracion(ahora - ultimo)}")
+            else:
+                self.lbl_sesion.setText("Tiempo en sesión: sin registro")
             if ultimo:
                 try:
                     ultimo = ultimo.strftime("%d/%m/%Y · %H:%M")
@@ -160,6 +189,7 @@ class PestanaActividad(QWidget):
         self.lbl_estado.setText("Estado de cuenta: En línea (demostración)")
         self.lbl_ultimo.setText("Último acceso registrado: 20/11/2026 · 09:35")
         self.lbl_usuario.setText("Usuario: m.perez   ·   Rol: Recursos Humanos")
+        self.lbl_sesion.setText("Tiempo en sesión: 1 h 20 min")
         self.lbl_permisos.setText(
             "•  Inicio\n•  Perfil\n•  Trabajadores\n•  Operativas\n•  Reportes"
         )
@@ -168,6 +198,7 @@ class PestanaActividad(QWidget):
         self.lbl_estado.setText("Estado de cuenta: No disponible")
         self.lbl_ultimo.setText("Último acceso: —")
         self.lbl_usuario.setText("Usuario: —")
+        self.lbl_sesion.setText("Tiempo en sesión: —")
         self.lbl_permisos.setText(mensaje)
 
 

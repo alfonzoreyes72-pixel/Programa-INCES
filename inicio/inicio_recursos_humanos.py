@@ -1,6 +1,5 @@
 import sys
 import os
-import random
 import importlib
 import unicodedata
 from datetime import date, datetime
@@ -12,7 +11,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import (
     Qt, QRectF, QSize, QTimer, pyqtSignal, QStringListModel
 )
-from PyQt6.QtGui import QPainter, QColor, QFont, QPen, QIcon, QPixmap
+from PyQt6.QtGui import QPainter, QColor, QFont, QPen, QIcon, QPixmap, QFontMetrics
 from PyQt6.QtSvg import QSvgRenderer
 
 _CARPETA_ACTUAL = os.path.dirname(os.path.abspath(__file__))
@@ -170,46 +169,126 @@ def normalizar(texto):
     ).lower()
 
 
+# Paleta de colores fijos para los estados laborales (el rojo queda reservado para "Retirado").
+# Cada estado recibe un color la primera vez que aparece y se guarda en la base de datos
+# (columna `color_grafico` de `estados_laborales`), así nunca vuelve a cambiar.
+PALETA_ESTADOS = [
+    "#4e79a7", "#59a14f", "#f28e2b", "#b07aa1", "#76b7b2",
+    "#edc948", "#ff9da7", "#9c755f", "#8cd17d", "#7f7fd5",
+]
+
+_COLUMNA_COLOR_VERIFICADA = False
+
+
+def _color_extra(indice):
+    """Color adicional (cuando la paleta se agota): distribuye los tonos con el ángulo áureo."""
+    tono = int((indice * 137.508) % 360)
+    return QColor.fromHsv(tono, 150, 200).name()
+
+
+def _es_color_valido(valor):
+    texto = str(valor or "").strip()
+    return len(texto) == 7 and texto.startswith("#") and QColor(texto).isValid()
+
+
 def generar_colores_estados(nombres_estados):
     """
-    Asigna rojo (#d32f2f) al estado Retirado y colores variados
-    de forma aleatoria para los demás estados laborales.
+    Colores fijos sin base de datos (modo de prueba): rojo para 'Retirado' y, para los
+    demás, los colores de la paleta en orden. El resultado siempre es el mismo.
     """
-    no_retirados = [
-        n for n in nombres_estados
-        if "retirad" not in normalizar(n)
-    ]
-
-    total_varios = len(no_retirados)
-    colores_aleatorios = []
-
-    if total_varios > 0:
-        paso = 360.0 / total_varios
-        offset = random.uniform(0.0, 360.0)
-
-        for i in range(total_varios):
-            tono = int(
-                (offset + i * paso + random.uniform(-12.0, 12.0)) % 360
-            )
-            saturacion = random.randint(155, 215)
-            valor = random.randint(165, 215)
-
-            colores_aleatorios.append(
-                QColor.fromHsv(tono, saturacion, valor)
-            )
-
-        random.shuffle(colores_aleatorios)
-
     mapa_colores = {}
-    idx_vario = 0
-
+    idx = 0
     for nombre in nombres_estados:
         if "retirad" in normalizar(nombre):
             mapa_colores[nombre] = COLOR_RETIRADO
         else:
-            mapa_colores[nombre] = colores_aleatorios[idx_vario]
-            idx_vario += 1
+            hex_color = PALETA_ESTADOS[idx] if idx < len(PALETA_ESTADOS) else _color_extra(idx)
+            mapa_colores[nombre] = QColor(hex_color)
+            idx += 1
+    return mapa_colores
 
+
+def asegurar_columna_color_estado(conexion):
+    """Crea la columna `color_grafico` en estados_laborales (una sola vez por ejecución)."""
+    global _COLUMNA_COLOR_VERIFICADA
+    if _COLUMNA_COLOR_VERIFICADA:
+        return True
+    cur = None
+    try:
+        cur = conexion.cursor()
+        cur.execute("SHOW COLUMNS FROM estados_laborales LIKE 'color_grafico'")
+        if not cur.fetchone():
+            cur.execute("ALTER TABLE estados_laborales ADD COLUMN color_grafico VARCHAR(7) NULL")
+            conexion.commit()
+        _COLUMNA_COLOR_VERIFICADA = True
+        return True
+    except Exception as error:
+        print(f"No se pudo preparar la columna de colores de estados laborales: {error}")
+        return False
+    finally:
+        if cur is not None:
+            try:
+                cur.close()
+            except Exception:
+                pass
+
+
+def asignar_colores_estados(conexion, filas_estados):
+    """
+    Devuelve {nombre_estado: QColor}. Los estados que ya tienen color guardado lo conservan;
+    los nuevos reciben el primer color libre de la paleta y se guarda en la base de datos.
+    'Retirado' siempre es rojo. Cada fila debe traer: id_estado, estado y color.
+    """
+    usados = {
+        str(f.get("color")).strip().lower()
+        for f in filas_estados if _es_color_valido(f.get("color"))
+    }
+    asignados = {}
+    pendientes = sorted(
+        (f for f in filas_estados
+         if "retirad" not in normalizar(f["estado"]) and not _es_color_valido(f.get("color"))),
+        key=lambda f: f["id_estado"]
+    )
+
+    contador_extra = 0
+    for f in pendientes:
+        libre = next((c for c in PALETA_ESTADOS if c.lower() not in usados), None)
+        while libre is None:
+            candidato = _color_extra(len(PALETA_ESTADOS) + contador_extra)
+            contador_extra += 1
+            if candidato.lower() not in usados:
+                libre = candidato
+        usados.add(libre.lower())
+        asignados[f["id_estado"]] = libre
+
+    if asignados:
+        cur = None
+        try:
+            cur = conexion.cursor()
+            for id_estado, hex_color in asignados.items():
+                cur.execute(
+                    "UPDATE estados_laborales SET color_grafico = %s WHERE id_estado_laboral = %s",
+                    (hex_color, id_estado)
+                )
+            conexion.commit()
+        except Exception as error:
+            print(f"No se pudieron guardar los colores de los estados laborales: {error}")
+        finally:
+            if cur is not None:
+                try:
+                    cur.close()
+                except Exception:
+                    pass
+
+    mapa_colores = {}
+    for f in filas_estados:
+        nombre = str(f["estado"]).strip()
+        if "retirad" in normalizar(nombre):
+            mapa_colores[nombre] = COLOR_RETIRADO
+        elif f["id_estado"] in asignados:
+            mapa_colores[nombre] = QColor(asignados[f["id_estado"]])
+        else:
+            mapa_colores[nombre] = QColor(str(f["color"]).strip())
     return mapa_colores
 
 
@@ -225,6 +304,13 @@ def etiqueta_cumpleanos(dia, mes, hoy):
         return "Hoy"
 
     return f"{dia} de {MESES_LARGOS[mes - 1]}"
+
+
+def _anio_proximo_cumpleanos(dia, hoy):
+    """Devuelve el año en que ocurre el próximo cumpleaños del mes actual."""
+    if dia < hoy.day:
+        return hoy.year + 1
+    return hoy.year
 
 
 def _parsear_fecha(valor):
@@ -266,6 +352,9 @@ class TarjetaMetrica(QFrame):
     ):
         super().__init__(parent)
 
+        self._subtitulo_completo = str(subtitulo)
+        self._subtitulo_corto = None
+
         self.setObjectName("tarjetaMetrica")
         self.setStyleSheet(f"""
             QFrame#tarjetaMetrica {{
@@ -298,7 +387,7 @@ class TarjetaMetrica(QFrame):
             background: transparent;
         """)
 
-        self.lbl_sub = QLabel(subtitulo)
+        self.lbl_sub = QLabel(self._subtitulo_completo)
         self.lbl_sub.setStyleSheet("""
             font-size: 11px;
             color: #777777;
@@ -310,9 +399,32 @@ class TarjetaMetrica(QFrame):
         layout.addWidget(self.lbl_valor)
         layout.addWidget(self.lbl_sub)
 
-    def actualizar(self, valor, subtitulo):
+    def _aplicar_ajuste_subtitulo(self):
+        ancho_disponible = self.width() - 37
+        if ancho_disponible <= 0:
+            self.lbl_sub.setText(self._subtitulo_completo)
+            return
+
+        fm = QFontMetrics(self.lbl_sub.font())
+        if (
+            self._subtitulo_corto
+            and fm.horizontalAdvance(self._subtitulo_completo) > ancho_disponible
+        ):
+            self.lbl_sub.setText(self._subtitulo_corto)
+        else:
+            self.lbl_sub.setText(self._subtitulo_completo)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._aplicar_ajuste_subtitulo()
+
+    def actualizar(self, valor, subtitulo, subtitulo_corto=None):
         self.lbl_valor.setText(str(valor))
-        self.lbl_sub.setText(subtitulo)
+        self._subtitulo_completo = str(subtitulo)
+        self._subtitulo_corto = (
+            str(subtitulo_corto) if subtitulo_corto is not None else None
+        )
+        self._aplicar_ajuste_subtitulo()
 
 
 class GraficoPastelEstados(QWidget):
@@ -528,13 +640,15 @@ class FilaCumpleanero(QWidget):
 class VentanaInicioRecursosHumanos(QWidget):
 
     buscar_trabajador_solicitado = pyqtSignal(str)
+    abrir_reportes_solicitado = pyqtSignal()
 
     def __init__(
         self, parent=None, id_usuario=None,
-        nombre_usuario="Rolando", modo_prueba=False
+        nombre_usuario="Rolando", modo_prueba=False, permisos=None
     ):
         super().__init__(parent)
 
+        self.permisos = permisos if permisos is not None else {}
         self.id_usuario = id_usuario
         self.nombre_usuario = nombre_usuario
         self.modo_prueba = modo_prueba
@@ -588,6 +702,9 @@ class VentanaInicioRecursosHumanos(QWidget):
 
         self.scroll_principal.setWidget(contenedor)
         layout_raiz.addWidget(self.scroll_principal)
+
+        # Sin acceso a Trabajadores: se oculta el buscador y no se carga su catálogo.
+        self.txt_buscar_trabajador.setVisible(self._permitido("trabajadores"))
 
         # Cargar el catálogo inicial para el autocompletado.
         self._cargar_catalogo_busqueda()
@@ -666,7 +783,7 @@ class VentanaInicioRecursosHumanos(QWidget):
 
         self.txt_buscar_trabajador = QLineEdit()
         self.txt_buscar_trabajador.setPlaceholderText(
-            "Buscar trabajador por nombre o cédula..."
+            "Buscar trabajador..."
         )
         self.txt_buscar_trabajador.setFixedSize(290, 38)
         self.txt_buscar_trabajador.setStyleSheet(
@@ -735,6 +852,9 @@ class VentanaInicioRecursosHumanos(QWidget):
         Obtiene las cédulas, nombres y apellidos para alimentar
         el autocompletado del buscador.
         """
+        if not self._permitido("trabajadores"):
+            return
+
         if self.modo_prueba or GestorBD is None:
             self._catalogo_trabajadores = []
             self._actualizar_modelo_sugerencias()
@@ -758,7 +878,7 @@ class VentanaInicioRecursosHumanos(QWidget):
                     apellidos
                 FROM trabajadores
                 WHERE cedula_trabajador IS NOT NULL
-                ORDER BY nombres ASC, apellidos ASC
+                ORDER BY nombres ASC, apellidos ASC, cedula_trabajador ASC
             """)
 
             filas = cursor.fetchall()
@@ -789,7 +909,7 @@ class VentanaInicioRecursosHumanos(QWidget):
                 catalogo.append({
                     "cedula": cedula,
                     "nombre": nombre_completo,
-                    "etiqueta": f"{nombre_completo} — C.I. {cedula}"
+                    "etiqueta": f"{nombre_completo or 'Sin nombre'}  —  C.I. {cedula}"
                 })
 
             self._catalogo_trabajadores = catalogo
@@ -859,6 +979,7 @@ class VentanaInicioRecursosHumanos(QWidget):
         self.modelo_sugerencias.setStringList(coincidencias)
 
         if coincidencias and self.txt_buscar_trabajador.hasFocus():
+            self.completador_trabajadores.setCompletionPrefix("")
             self.completador_trabajadores.complete()
 
     def _obtener_cedula_por_texto(self, texto):
@@ -908,6 +1029,8 @@ class VentanaInicioRecursosHumanos(QWidget):
         return None
 
     def _emitir_busqueda_trabajador(self, cedula):
+        if not self._permitido("trabajadores"):
+            return
         """Emite la cédula sin duplicar la misma búsqueda."""
         cedula = str(cedula or "").strip()
 
@@ -971,7 +1094,7 @@ class VentanaInicioRecursosHumanos(QWidget):
         self.card_novedades = TarjetaMetrica(
             "Novedades en curso",
             "0",
-            "0 sin fecha de fin",
+            "vacaciones y reposos vigentes",
             "#163e7a"
         )
 
@@ -1035,12 +1158,14 @@ class VentanaInicioRecursosHumanos(QWidget):
             (
                 "Agregar trabajador",
                 ["icono-trabajadores", "iconotrabajadores"],
-                self._abrir_agregar_trabajador
+                self._abrir_agregar_trabajador,
+                "trabajadores"
             ),
             (
                 "Agregar centro",
                 ["icono-votacion", "iconovotacion"],
-                self._abrir_agregar_centro
+                self._abrir_agregar_centro,
+                "votacion"
             ),
             (
                 "Nueva novedad",
@@ -1049,7 +1174,8 @@ class VentanaInicioRecursosHumanos(QWidget):
                     "icononovedad",
                     "iconooperativas"
                 ],
-                self._abrir_nueva_novedad
+                self._abrir_nueva_novedad,
+                "operativas"
             ),
             (
                 "Reportes",
@@ -1059,11 +1185,16 @@ class VentanaInicioRecursosHumanos(QWidget):
                     "icono-reporte",
                     "iconoreporte"
                 ],
-                self._abrir_reportes
+                self._abrir_reportes,
+                "reportes"
             ),
         ]
 
-        for texto_btn, candidatos_icono, slot in botones_config:
+        for texto_btn, candidatos_icono, slot, clave_permiso in botones_config:
+            # Si el administrador ocultó el módulo a este usuario, tampoco se crea su acceso directo
+            if not self._permitido(clave_permiso):
+                continue
+
             icono = cargar_icono_svg(candidatos_icono, 18)
 
             btn = QPushButton(
@@ -1084,6 +1215,8 @@ class VentanaInicioRecursosHumanos(QWidget):
             fila_botones.addWidget(btn, stretch=1)
 
         layout.addLayout(fila_botones)
+        if fila_botones.count() == 0:
+            tarjeta.hide()
         self.layout_contenido.addWidget(tarjeta)
 
     # ==================== SECCIÓN INFERIOR ====================
@@ -1345,17 +1478,24 @@ class VentanaInicioRecursosHumanos(QWidget):
         primero = cumpleaneros_ordenados[0]
 
         if primero["dia"] == hoy.day:
-            sub_cercano = "hoy hay cumpleaños"
-        else:
-            mes_abr = MESES_LARGOS[hoy.month - 1][:3]
-            sub_cercano = (
-                f"el próximo: {primero['dia']} {mes_abr}"
+            self.card_cumpleanos.actualizar(
+                len(cumpleaneros_ordenados),
+                "hoy hay cumpleaños"
             )
-
-        self.card_cumpleanos.actualizar(
-            len(cumpleaneros_ordenados),
-            sub_cercano
-        )
+        else:
+            mes_largo = MESES_LARGOS[hoy.month - 1]
+            anio_prox = _anio_proximo_cumpleanos(primero["dia"], hoy)
+            sub_completo = (
+                f"el próximo: {primero['dia']} de {mes_largo} de {anio_prox}"
+            )
+            sub_corto = (
+                f"el próximo: {primero['dia']} de {mes_largo}"
+            )
+            self.card_cumpleanos.actualizar(
+                len(cumpleaneros_ordenados),
+                sub_completo,
+                subtitulo_corto=sub_corto
+            )
 
         for idx, item in enumerate(cumpleaneros_ordenados):
             es_hoy = item["dia"] == hoy.day
@@ -1437,16 +1577,20 @@ class VentanaInicioRecursosHumanos(QWidget):
             )
 
             # 1. Trabajadores por estado laboral.
+            asegurar_columna_color_estado(conexion)
             cursor.execute("""
                 SELECT
+                    el.id_estado_laboral AS id_estado,
                     el.descripcion_estado AS estado,
+                    el.color_grafico AS color,
                     COUNT(t.cedula_trabajador) AS cantidad
                 FROM estados_laborales el
                 LEFT JOIN trabajadores t
                     ON t.id_estado_laboral_fk = el.id_estado_laboral
                 GROUP BY
                     el.id_estado_laboral,
-                    el.descripcion_estado
+                    el.descripcion_estado,
+                    el.color_grafico
                 ORDER BY
                     cantidad DESC,
                     el.descripcion_estado ASC
@@ -1454,13 +1598,9 @@ class VentanaInicioRecursosHumanos(QWidget):
 
             filas_estados = cursor.fetchall()
 
-            nombres_estados = [
-                str(f["estado"]).strip()
-                for f in filas_estados
-            ]
-
-            mapa_colores = generar_colores_estados(
-                nombres_estados
+            # Colores fijos: cada estado conserva el color guardado en la base de datos
+            mapa_colores = asignar_colores_estados(
+                conexion, filas_estados
             )
 
             segmentos = []
@@ -1506,19 +1646,10 @@ class VentanaInicioRecursosHumanos(QWidget):
             # 2. Novedades en curso.
             cursor.execute("""
                 SELECT
-                    COUNT(*) AS total_nov,
-                    SUM(
-                        CASE
-                            WHEN fecha_fin IS NULL THEN 1
-                            ELSE 0
-                        END
-                    ) AS sin_fin
+                    COUNT(*) AS total_nov
                 FROM novedades_operativas
                 WHERE fecha_inicio <= %s
-                  AND (
-                      fecha_fin IS NULL
-                      OR fecha_fin >= %s
-                  )
+                  AND fecha_fin >= %s
             """, (hoy, hoy))
 
             row_nov = cursor.fetchone() or {}
@@ -1527,13 +1658,9 @@ class VentanaInicioRecursosHumanos(QWidget):
                 row_nov.get("total_nov") or 0
             )
 
-            sin_fin = int(
-                row_nov.get("sin_fin") or 0
-            )
-
             self.card_novedades.actualizar(
                 total_nov,
-                f"{sin_fin} sin fecha de fin"
+                "vacaciones y reposos vigentes"
             )
 
             # 3. Votantes foráneos.
@@ -1655,7 +1782,7 @@ class VentanaInicioRecursosHumanos(QWidget):
         )
 
         self.card_novedades.actualizar(
-            3, "1 sin fecha de fin"
+            3, "vacaciones y reposos vigentes"
         )
 
         self.card_foraneos.actualizar(
@@ -1744,6 +1871,8 @@ class VentanaInicioRecursosHumanos(QWidget):
         return None
 
     def _abrir_agregar_trabajador(self):
+        if not self._permitido("trabajadores"):
+            return
         clase_modal = self._resolver_clase(
             [
                 "trabajadores.registro_trabajadores",
@@ -1769,6 +1898,8 @@ class VentanaInicioRecursosHumanos(QWidget):
             self._cargar_catalogo_busqueda()
 
     def _abrir_agregar_centro(self):
+        if not self._permitido("votacion"):
+            return
         clase_modal = self._resolver_clase(
             [
                 "votacion.agregar_centro",
@@ -1792,12 +1923,19 @@ class VentanaInicioRecursosHumanos(QWidget):
         if dialogo.exec():
             self.cargar_datos()
 
+    def _permitido(self, clave):
+        """True si el administrador no ha ocultado el módulo `clave` a este usuario."""
+        return self.permisos.get(clave, True)
+
     def _abrir_reportes(self):
-        # Pendiente: se conectará más adelante con
-        # la ventana unificada de reportes.
-        pass
+        # Pide a la ventana principal abrir el módulo de reportes.
+        if not self._permitido("reportes"):
+            return
+        self.abrir_reportes_solicitado.emit()
 
     def _abrir_nueva_novedad(self):
+        if not self._permitido("operativas"):
+            return
         clase_modal = self._resolver_clase(
             [
                 "operativas.registro_operativas",

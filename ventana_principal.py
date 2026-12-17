@@ -220,7 +220,7 @@ class VentanaPrincipal(QMainWindow):
         self.pagina_votacion = VentanaVotacion()
         self.pagina_asistencias = VentanaAsistencias()
         self.pagina_operativas = VentanaOperativas()
-        self.pagina_reportes = VentanaReportes()
+        self.pagina_reportes = VentanaReportes(rol=self.rol_usuario)
 
         self.stacked_widget.addWidget(self.pagina_inicio)
         self.stacked_widget.addWidget(self.pagina_perfil)
@@ -252,6 +252,8 @@ class VentanaPrincipal(QMainWindow):
         """Obtiene el nombre del usuario actual para mostrarlo en la bienvenida."""
         if self.id_usuario is None:
             return "Administrador"
+        conexion = None
+        cursor = None
         try:
             conexion = GestorBD().obtener_conexion()
             if not conexion:
@@ -259,13 +261,22 @@ class VentanaPrincipal(QMainWindow):
             cursor = conexion.cursor(dictionary=True)
             cursor.execute("SELECT nombre_usuario FROM usuarios WHERE id_usuario = %s", (self.id_usuario,))
             fila = cursor.fetchone()
-            cursor.close()
-            conexion.close()
             if fila and fila.get("nombre_usuario"):
                 nombre = str(fila["nombre_usuario"]).strip()
                 return nombre[:1].upper() + nombre[1:]
         except Exception:
             pass
+        finally:
+            try:
+                if cursor:
+                    cursor.close()
+            except Exception:
+                pass
+            try:
+                if conexion:
+                    conexion.close()
+            except Exception:
+                pass
         return "Administrador"
 
     def _crear_pagina_inicio(self):
@@ -275,11 +286,10 @@ class VentanaPrincipal(QMainWindow):
         if "admin" in rol_norm:
             vista_admin = VentanaInicioAdmin(
                 id_usuario=self.id_usuario,
+                permisos=self.permisos,
                 nombre_usuario=self._obtener_nombre_usuario(),
             )
-            vista_admin.abrir_reportes_solicitado.connect(
-                lambda: self.cambiar_pagina(7, self.btn_reportes)
-            )
+            vista_admin.abrir_reportes_solicitado.connect(self.abrir_reportes_desde_inicio)
             vista_admin.buscar_trabajador_solicitado.connect(
                 self.abrir_trabajador_desde_busqueda
             )
@@ -288,27 +298,38 @@ class VentanaPrincipal(QMainWindow):
         if "recursos humanos" in rol_norm:
             vista_rrhh = VentanaInicioRecursosHumanos(
                 id_usuario=self.id_usuario,
+                permisos=self.permisos,
                 nombre_usuario=self._obtener_nombre_usuario(),
                 modo_prueba=False,
             )
             vista_rrhh.buscar_trabajador_solicitado.connect(
-                lambda _texto: self.cambiar_pagina(3, self.btn_trabajadores)
+                self.abrir_trabajador_desde_busqueda
             )
+            vista_rrhh.abrir_reportes_solicitado.connect(self.abrir_reportes_desde_inicio)
             return vista_rrhh
 
         if "secretar" in rol_norm:
             vista_secretaria = VentanaInicioSecretaria(
                 id_usuario=self.id_usuario,
+                permisos=self.permisos,
                 nombre_usuario=self._obtener_nombre_usuario(),
                 modo_prueba=False,
             )
             vista_secretaria.buscar_trabajador_solicitado.connect(
                 lambda _texto: self.cambiar_pagina(3, self.btn_trabajadores)
             )
+            vista_secretaria.abrir_reportes_solicitado.connect(self.abrir_reportes_desde_inicio)
             return vista_secretaria
 
         # Los demás roles mantienen el inicio predeterminado.
         return VentanaInicio()
+
+    def abrir_reportes_desde_inicio(self):
+        """Abre Reportes desde el botón de accesos directos, en el primer reporte que permite el rol."""
+        if not self.permisos.get("reportes", False):
+            return
+        self.cambiar_pagina(7, self.btn_reportes)
+        self.pagina_reportes.ir_al_primer_reporte()
 
     def abrir_trabajador_desde_busqueda(self, cedula):
         """Abre Trabajadores y solicita mostrar la ficha por cédula."""

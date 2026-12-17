@@ -1,4 +1,3 @@
-
 import sys
 import os
 import re
@@ -22,7 +21,6 @@ except ImportError:
 try:
     from database import GestorBD
 except ImportError:
-    import sys, os
     sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
     from database import GestorBD
 
@@ -43,6 +41,16 @@ def _clave_alfabetica(texto):
         if unicodedata.category(c) != "Mn"
     )
     return sin_tildes.strip().lower()
+
+
+def _normalizar_cedula(valor):
+    return (
+        str(valor or "")
+        .strip()
+        .replace(".", "")
+        .replace("-", "")
+        .replace(" ", "")
+    )
 
 
 # ==================== ICONOS (rutas autocalculables) ====================
@@ -317,6 +325,7 @@ class TarjetaMetricaInteractiva(QFrame):
         valor,
         color_borde,
         filtro_tipo="",
+        subtitulo="",
         parent=None
     ):
         super().__init__(parent)
@@ -330,6 +339,7 @@ class TarjetaMetricaInteractiva(QFrame):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(15, 12, 15, 12)
+        layout.setSpacing(3)
 
         self.lbl_tit = QLabel(titulo)
         self.lbl_tit.setStyleSheet(
@@ -343,8 +353,20 @@ class TarjetaMetricaInteractiva(QFrame):
             "border: none; background: transparent;"
         )
 
+        self.lbl_sub = QLabel(subtitulo)
+        self.lbl_sub.setStyleSheet(
+            "font-size: 11px; color: #777777; "
+            "border: none; background: transparent;"
+        )
+
         layout.addWidget(self.lbl_tit)
         layout.addWidget(self.lbl_val)
+        layout.addWidget(self.lbl_sub)
+
+    def actualizar(self, valor, subtitulo=None):
+        self.lbl_val.setText(str(valor))
+        if subtitulo is not None:
+            self.lbl_sub.setText(str(subtitulo))
 
     def aplicar_estilo(self):
         if self.activa:
@@ -396,7 +418,7 @@ class VentanaTrabajadores(QWidget):
         self.criterio_lista = "alfabetico_az"
         self._acciones_filtro = {}
 
-        # NUEVO: cédula pendiente de apertura desde Inicio.
+        # Cédula pendiente de apertura desde Inicio.
         self._cedula_pendiente_apertura = None
 
         layout_principal = QHBoxLayout(self)
@@ -414,28 +436,28 @@ class VentanaTrabajadores(QWidget):
         layout_tarjetas.setSpacing(15)
 
         self.card_total = TarjetaMetricaInteractiva(
-            "Total Trabajadores", "0", "#163e7a", "todos"
+            "Total Trabajadores", "0", "#163e7a", "todos", "registrados en el sistema"
         )
         self.card_total.cliqueada.connect(
             self.cambiar_filtro_metrica
         )
 
         self.card_activos = TarjetaMetricaInteractiva(
-            "Trabajadores Activos", "0", "#1d4b8f", "activos"
+            "Trabajadores Activos", "0", "#1d4b8f", "activos", "sin jubilados ni retirados"
         )
         self.card_activos.cliqueada.connect(
             self.cambiar_filtro_metrica
         )
 
         self.card_fijo = TarjetaMetricaInteractiva(
-            "Trabajadores Fijos", "0", "#235299", "fijo"
+            "Trabajadores Fijos", "0", "#235299", "fijo", "con condición fija"
         )
         self.card_fijo.cliqueada.connect(
             self.cambiar_filtro_metrica
         )
 
         self.card_foraneos = TarjetaMetricaInteractiva(
-            "Votantes Foráneos", "0", "#3b6ba3", "foraneos"
+            "Votantes Foráneos", "0", "#3b6ba3", "foraneos", "fuera de Maturín"
         )
         self.card_foraneos.cliqueada.connect(
             self.cambiar_filtro_metrica
@@ -886,7 +908,7 @@ class VentanaTrabajadores(QWidget):
         self.cargar_trabajadores_desde_bd()
 
     # ============================================================
-    # NUEVO MÉTODO: ABRIR TRABAJADOR DESDE EL BUSCADOR DE INICIO
+    # ABRIR TRABAJADOR DESDE EL BUSCADOR DE INICIO
     # ============================================================
 
     def abrir_trabajador_por_cedula(self, cedula):
@@ -894,35 +916,25 @@ class VentanaTrabajadores(QWidget):
         Recibe la cédula desde el buscador de Inicio,
         localiza al trabajador y abre su ficha lateral.
         """
-
-        cedula = (
-            str(cedula or "")
-            .strip()
-            .replace(".", "")
-            .replace("-", "")
-        )
+        cedula = _normalizar_cedula(cedula)
 
         if not cedula:
             return
 
-        # Restablecer el filtro de las tarjetas métricas
+        # Restablecer el filtro de las tarjetas métricas y criterio de lista
         # para garantizar que el trabajador aparezca.
         self.filtro_actual = "todos"
+        if self.criterio_lista == "retirados":
+            self.criterio_lista = "alfabetico_az"
 
         self._sincronizar_tarjetas_metricas()
         self._actualizar_titulo_lista()
 
-        # Guardar la cédula antes de recargar el listado.
+        # Guardar la cédula antes de recargar el listado y forzar reapertura.
         self._cedula_pendiente_apertura = cedula
+        self.trabajador_seleccionado = None
 
-        # Si ya está escrita esa cédula, textChanged
-        # no se ejecutará, por lo que cargamos manualmente.
-        texto_actual = (
-            self.txt_buscar.text()
-            .strip()
-            .replace(".", "")
-            .replace("-", "")
-        )
+        texto_actual = _normalizar_cedula(self.txt_buscar.text())
 
         if texto_actual == cedula:
             self.cargar_trabajadores_desde_bd()
@@ -949,6 +961,8 @@ class VentanaTrabajadores(QWidget):
         self.cargar_trabajadores_desde_bd()
 
     def actualizar_metricas_globales(self):
+        conexion = None
+        cursor = None
         try:
             db = GestorBD()
             conexion = db.obtener_conexion()
@@ -960,12 +974,13 @@ class VentanaTrabajadores(QWidget):
                     "SELECT COUNT(*) AS total FROM trabajadores"
                 )
                 res_total = cursor.fetchone()
+                total_reg = int(
+                    res_total['total'] if res_total else 0
+                )
 
-                self.card_total.lbl_val.setText(
-                    str(
-                        res_total['total']
-                        if res_total else 0
-                    )
+                self.card_total.actualizar(
+                    total_reg,
+                    "registrados en el sistema"
                 )
 
                 cursor.execute("""
@@ -980,12 +995,13 @@ class VentanaTrabajadores(QWidget):
                 """)
 
                 res_activos = cursor.fetchone()
+                total_activos = int(
+                    res_activos['total'] if res_activos else 0
+                )
 
-                self.card_activos.lbl_val.setText(
-                    str(
-                        res_activos['total']
-                        if res_activos else 0
-                    )
+                self.card_activos.actualizar(
+                    total_activos,
+                    "sin jubilados ni retirados"
                 )
 
                 cursor.execute("""
@@ -997,12 +1013,13 @@ class VentanaTrabajadores(QWidget):
                 """)
 
                 res_fijo = cursor.fetchone()
+                total_fijos = int(
+                    res_fijo['total'] if res_fijo else 0
+                )
 
-                self.card_fijo.lbl_val.setText(
-                    str(
-                        res_fijo['total']
-                        if res_fijo else 0
-                    )
+                self.card_fijo.actualizar(
+                    total_fijos,
+                    "con condición fija"
                 )
 
                 sql_foraneos = """
@@ -1026,20 +1043,30 @@ class VentanaTrabajadores(QWidget):
 
                 cursor.execute(sql_foraneos)
                 res_foraneos = cursor.fetchone()
-
-                self.card_foraneos.lbl_val.setText(
-                    str(
-                        res_foraneos['total']
-                        if res_foraneos else 0
-                    )
+                total_foraneos = int(
+                    res_foraneos['total'] if res_foraneos else 0
                 )
 
-                cursor.close()
+                self.card_foraneos.actualizar(
+                    total_foraneos,
+                    "fuera de Maturín"
+                )
 
         except Exception as e:
             print(
                 f"Error al actualizar métricas: {e}"
             )
+        finally:
+            try:
+                if cursor:
+                    cursor.close()
+            except Exception:
+                pass
+            try:
+                if conexion:
+                    conexion.close()
+            except Exception:
+                pass
 
     def al_escribir_busqueda(self, texto):
         if self.accion_lupa is not None:
@@ -1053,6 +1080,9 @@ class VentanaTrabajadores(QWidget):
                 item.widget().deleteLater()
 
         texto_busqueda = self.txt_buscar.text().strip()
+
+        conexion = None
+        cursor = None
 
         try:
             db = GestorBD()
@@ -1084,8 +1114,6 @@ class VentanaTrabajadores(QWidget):
                 )
 
                 if total_en_bd == 0:
-                    cursor.close()
-
                     lbl_vacio = QLabel(
                         "En este momento no hay trabajadores registrados. "
                         "Presione Agregar para registrar uno."
@@ -1113,7 +1141,7 @@ class VentanaTrabajadores(QWidget):
                 sql = """
                     SELECT
                         t.cedula_trabajador AS cedula,
-                        CONCAT(t.nombres, ' ', t.apellidos) AS nombre,
+                        TRIM(CONCAT(COALESCE(t.nombres, ''), ' ', COALESCE(t.apellidos, ''))) AS nombre,
                         t.fecha_nacimiento,
                         t.telefono,
                         t.correo,
@@ -1165,16 +1193,16 @@ class VentanaTrabajadores(QWidget):
                         AND LOWER(COALESCE(el.descripcion_estado, ''))
                             NOT LIKE '%retirado%'
                         AND (
-                            LOWER(m.nombre_municipio)
+                            LOWER(COALESCE(m.nombre_municipio, ''))
                                 NOT LIKE '%maturín%'
-                            AND LOWER(m.nombre_municipio)
+                            AND LOWER(COALESCE(m.nombre_municipio, ''))
                                 NOT LIKE '%maturin%'
                         )
                     """
 
                 elif self.filtro_actual == "fijo":
                     sql += """
-                        AND LOWER(el.descripcion_estado)
+                        AND LOWER(COALESCE(el.descripcion_estado, ''))
                             LIKE '%fijo%'
                     """
 
@@ -1182,9 +1210,9 @@ class VentanaTrabajadores(QWidget):
                     sql += """
                         AND (
                             CAST(t.cedula_trabajador AS CHAR) LIKE %s
-                            OR t.nombres LIKE %s
-                            OR t.apellidos LIKE %s
-                            OR CONCAT(t.nombres, ' ', t.apellidos) LIKE %s
+                            OR LOWER(COALESCE(t.nombres, '')) LIKE LOWER(%s)
+                            OR LOWER(COALESCE(t.apellidos, '')) LIKE LOWER(%s)
+                            OR LOWER(CONCAT(COALESCE(t.nombres, ''), ' ', COALESCE(t.apellidos, ''))) LIKE LOWER(%s)
                         )
                     """
 
@@ -1192,7 +1220,7 @@ class VentanaTrabajadores(QWidget):
 
                     # La cédula se guarda sin puntos.
                     patron_cedula = (
-                        f"%{texto_busqueda.replace('.', '')}%"
+                        f"%{_normalizar_cedula(texto_busqueda)}%"
                     )
 
                     params.extend([
@@ -1204,7 +1232,6 @@ class VentanaTrabajadores(QWidget):
 
                 cursor.execute(sql, tuple(params))
                 trabajadores = cursor.fetchall()
-                cursor.close()
 
                 # Separar trabajadores normales y retirados.
                 trabajadores_normales = [
@@ -1318,16 +1345,13 @@ class VentanaTrabajadores(QWidget):
                             agregar_fila(t)
 
                 # ====================================================
-                # NUEVO BLOQUE: ABRIR FICHA DEL TRABAJADOR SOLICITADO
+                # ABRIR FICHA DEL TRABAJADOR SOLICITADO
                 # ====================================================
 
                 if self._cedula_pendiente_apertura is not None:
 
-                    cedula_objetivo = (
-                        str(self._cedula_pendiente_apertura)
-                        .strip()
-                        .replace(".", "")
-                        .replace("-", "")
+                    cedula_objetivo = _normalizar_cedula(
+                        self._cedula_pendiente_apertura
                     )
 
                     # Consumir la solicitud para evitar aperturas
@@ -1337,13 +1361,8 @@ class VentanaTrabajadores(QWidget):
                     trabajador_encontrado = next(
                         (
                             t for t in trabajadores
-                            if (
-                                str(t.get("cedula", ""))
-                                .strip()
-                                .replace(".", "")
-                                .replace("-", "")
-                                == cedula_objetivo
-                            )
+                            if _normalizar_cedula(t.get("cedula", ""))
+                            == cedula_objetivo
                         ),
                         None
                     )
@@ -1367,15 +1386,10 @@ class VentanaTrabajadores(QWidget):
 
                             if (
                                 isinstance(widget, FilaTrabajador)
-                                and (
-                                    str(
-                                        widget.datos.get("cedula", "")
-                                    )
-                                    .strip()
-                                    .replace(".", "")
-                                    .replace("-", "")
-                                    == cedula_objetivo
+                                and _normalizar_cedula(
+                                    widget.datos.get("cedula", "")
                                 )
+                                == cedula_objetivo
                             ):
                                 self.scroll_area.ensureWidgetVisible(
                                     widget
@@ -1395,8 +1409,10 @@ class VentanaTrabajadores(QWidget):
                     for t in trabajadores:
 
                         if (
-                            t["cedula"]
-                            == self.trabajador_seleccionado["cedula"]
+                            _normalizar_cedula(t["cedula"])
+                            == _normalizar_cedula(
+                                self.trabajador_seleccionado["cedula"]
+                            )
                         ):
                             self.trabajador_seleccionado = t
 
@@ -1415,6 +1431,17 @@ class VentanaTrabajadores(QWidget):
             print(
                 f"Error al listar trabajadores desde la BD: {e}"
             )
+        finally:
+            try:
+                if cursor:
+                    cursor.close()
+            except Exception:
+                pass
+            try:
+                if conexion:
+                    conexion.close()
+            except Exception:
+                pass
 
     def alternar_seleccion_trabajador(self, datos):
         """
@@ -1424,8 +1451,8 @@ class VentanaTrabajadores(QWidget):
 
         if (
             self.trabajador_seleccionado is not None
-            and self.trabajador_seleccionado.get("cedula")
-                == datos.get("cedula")
+            and _normalizar_cedula(self.trabajador_seleccionado.get("cedula"))
+                == _normalizar_cedula(datos.get("cedula"))
             and self.panel_detalles.isVisible()
         ):
             self.ocultar_detalles()
@@ -1434,7 +1461,7 @@ class VentanaTrabajadores(QWidget):
         self.mostrar_detalles_trabajador(datos)
 
     def _renderizar_detalles_trabajador(self, datos):
-        nombre = datos['nombre']
+        nombre = datos['nombre'] or "Sin nombre"
         inicial = nombre[0].upper() if nombre else "?"
 
         self.lbl_avatar.setText(inicial)
@@ -1488,14 +1515,15 @@ class VentanaTrabajadores(QWidget):
 
     def marcar_fila_seleccionada(self, cedula):
         """Dibuja el borde azul en la fila del trabajador."""
+        objetivo = _normalizar_cedula(cedula) if cedula is not None else ""
 
         for i in range(self.layout_filas.count()):
             fila = self.layout_filas.itemAt(i).widget()
 
             if isinstance(fila, FilaTrabajador):
                 fila.set_seleccionada(
-                    cedula is not None
-                    and fila.datos["cedula"] == cedula
+                    bool(objetivo)
+                    and _normalizar_cedula(fila.datos["cedula"]) == objetivo
                 )
 
     def ocultar_detalles(self):

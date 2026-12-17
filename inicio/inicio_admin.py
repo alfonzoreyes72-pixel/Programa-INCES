@@ -1,6 +1,5 @@
 import sys
 import os
-import random
 import importlib
 import unicodedata
 from datetime import date, datetime
@@ -119,34 +118,126 @@ def cargar_icono_svg(candidatos, alto=18):
     return QIcon(pm)
 
 
+# Paleta de colores fijos para los estados laborales (el rojo queda reservado para "Retirado").
+# Cada estado recibe un color la primera vez que aparece y se guarda en la base de datos
+# (columna `color_grafico` de `estados_laborales`), así nunca vuelve a cambiar.
+PALETA_ESTADOS = [
+    "#4e79a7", "#59a14f", "#f28e2b", "#b07aa1", "#76b7b2",
+    "#edc948", "#ff9da7", "#9c755f", "#8cd17d", "#7f7fd5",
+]
+
+_COLUMNA_COLOR_VERIFICADA = False
+
+
+def _color_extra(indice):
+    """Color adicional (cuando la paleta se agota): distribuye los tonos con el ángulo áureo."""
+    tono = int((indice * 137.508) % 360)
+    return QColor.fromHsv(tono, 150, 200).name()
+
+
+def _es_color_valido(valor):
+    texto = str(valor or "").strip()
+    return len(texto) == 7 and texto.startswith("#") and QColor(texto).isValid()
+
+
 def generar_colores_estados(nombres_estados):
     """
-    Asigna rojo (#d32f2f) al estado 'Retirado' y colores variados de forma aleatoria
-    para los demás estados laborales.
+    Colores fijos sin base de datos (modo de prueba): rojo para 'Retirado' y, para los
+    demás, los colores de la paleta en orden. El resultado siempre es el mismo.
     """
-    no_retirados = [n for n in nombres_estados if "retirad" not in normalizar(n)]
-    total_varios = len(no_retirados)
-    colores_aleatorios = []
-
-    if total_varios > 0:
-        paso = 360.0 / total_varios
-        offset = random.uniform(0.0, 360.0)
-        for i in range(total_varios):
-            tono = int((offset + i * paso + random.uniform(-12.0, 12.0)) % 360)
-            saturacion = random.randint(155, 215)
-            valor = random.randint(165, 215)
-            colores_aleatorios.append(QColor.fromHsv(tono, saturacion, valor))
-        random.shuffle(colores_aleatorios)
-
     mapa_colores = {}
-    idx_vario = 0
+    idx = 0
     for nombre in nombres_estados:
         if "retirad" in normalizar(nombre):
             mapa_colores[nombre] = COLOR_RETIRADO
         else:
-            mapa_colores[nombre] = colores_aleatorios[idx_vario]
-            idx_vario += 1
+            hex_color = PALETA_ESTADOS[idx] if idx < len(PALETA_ESTADOS) else _color_extra(idx)
+            mapa_colores[nombre] = QColor(hex_color)
+            idx += 1
+    return mapa_colores
 
+
+def asegurar_columna_color_estado(conexion):
+    """Crea la columna `color_grafico` en estados_laborales (una sola vez por ejecución)."""
+    global _COLUMNA_COLOR_VERIFICADA
+    if _COLUMNA_COLOR_VERIFICADA:
+        return True
+    cur = None
+    try:
+        cur = conexion.cursor()
+        cur.execute("SHOW COLUMNS FROM estados_laborales LIKE 'color_grafico'")
+        if not cur.fetchone():
+            cur.execute("ALTER TABLE estados_laborales ADD COLUMN color_grafico VARCHAR(7) NULL")
+            conexion.commit()
+        _COLUMNA_COLOR_VERIFICADA = True
+        return True
+    except Exception as error:
+        print(f"No se pudo preparar la columna de colores de estados laborales: {error}")
+        return False
+    finally:
+        if cur is not None:
+            try:
+                cur.close()
+            except Exception:
+                pass
+
+
+def asignar_colores_estados(conexion, filas_estados):
+    """
+    Devuelve {nombre_estado: QColor}. Los estados que ya tienen color guardado lo conservan;
+    los nuevos reciben el primer color libre de la paleta y se guarda en la base de datos.
+    'Retirado' siempre es rojo. Cada fila debe traer: id_estado, estado y color.
+    """
+    usados = {
+        str(f.get("color")).strip().lower()
+        for f in filas_estados if _es_color_valido(f.get("color"))
+    }
+    asignados = {}
+    pendientes = sorted(
+        (f for f in filas_estados
+         if "retirad" not in normalizar(f["estado"]) and not _es_color_valido(f.get("color"))),
+        key=lambda f: f["id_estado"]
+    )
+
+    contador_extra = 0
+    for f in pendientes:
+        libre = next((c for c in PALETA_ESTADOS if c.lower() not in usados), None)
+        while libre is None:
+            candidato = _color_extra(len(PALETA_ESTADOS) + contador_extra)
+            contador_extra += 1
+            if candidato.lower() not in usados:
+                libre = candidato
+        usados.add(libre.lower())
+        asignados[f["id_estado"]] = libre
+
+    if asignados:
+        cur = None
+        try:
+            cur = conexion.cursor()
+            for id_estado, hex_color in asignados.items():
+                cur.execute(
+                    "UPDATE estados_laborales SET color_grafico = %s WHERE id_estado_laboral = %s",
+                    (hex_color, id_estado)
+                )
+            conexion.commit()
+        except Exception as error:
+            print(f"No se pudieron guardar los colores de los estados laborales: {error}")
+        finally:
+            if cur is not None:
+                try:
+                    cur.close()
+                except Exception:
+                    pass
+
+    mapa_colores = {}
+    for f in filas_estados:
+        nombre = str(f["estado"]).strip()
+        if "retirad" in normalizar(nombre):
+            mapa_colores[nombre] = COLOR_RETIRADO
+        elif f["id_estado"] in asignados:
+            mapa_colores[nombre] = QColor(asignados[f["id_estado"]])
+        else:
+            mapa_colores[nombre] = QColor(str(f["color"]).strip())
     return mapa_colores
 
 
@@ -281,8 +372,9 @@ class VentanaInicioAdmin(QWidget):
     buscar_trabajador_solicitado = pyqtSignal(str)
     abrir_reportes_solicitado = pyqtSignal()  # Compatibilidad con VentanaPrincipal
 
-    def __init__(self, parent=None, id_usuario=None, nombre_usuario="Rolando", modo_prueba=False):
+    def __init__(self, parent=None, id_usuario=None, nombre_usuario="Rolando", modo_prueba=False, permisos=None):
         super().__init__(parent)
+        self.permisos = permisos if permisos is not None else {}
         self.id_usuario = id_usuario
         self.nombre_usuario = nombre_usuario
         self.modo_prueba = modo_prueba
@@ -375,6 +467,7 @@ class VentanaInicioAdmin(QWidget):
 
         layout.addLayout(izq, stretch=1)
         layout.addWidget(self.txt_buscar_trabajador, alignment=Qt.AlignmentFlag.AlignVCenter)
+        self.txt_buscar_trabajador.setVisible(self._permitido("trabajadores"))
         self.layout_contenido.addWidget(tarjeta)
 
     # ==================== SECCIÓN 2: WIDGETS INFORMATIVOS ====================
@@ -382,9 +475,9 @@ class VentanaInicioAdmin(QWidget):
         fila = QHBoxLayout()
         fila.setSpacing(12)
 
-        self.card_activos = TarjetaMetrica("Trabajadores activos", "0", "0 retirados", "#0833a2")
+        self.card_activos = TarjetaMetrica("Trabajadores activos", "0", "0 jubilados, 0 retirados", "#0833a2")
         self.card_asistencia = TarjetaMetrica("Asistencia de hoy", "0 %", "0 de 0 presentes", "#163e7a")
-        self.card_novedades = TarjetaMetrica("Novedades en curso", "0", "0 sin fecha de fin", "#3b6ba3")
+        self.card_novedades = TarjetaMetrica("Novedades en curso", "0", "vacaciones y reposos vigentes", "#3b6ba3")
         self.card_usuarios = TarjetaMetrica("Usuarios en línea", "0", "de 0 cuentas", "#4d7fc2")
 
         for tarjeta in (self.card_activos, self.card_asistencia, self.card_novedades, self.card_usuarios):
@@ -409,12 +502,16 @@ class VentanaInicioAdmin(QWidget):
         fila_botones.setSpacing(12)
 
         botones_config = [
-            ("Agregar trabajador", ["icono-trabajadores", "iconotrabajadores"], self._abrir_agregar_trabajador),
-            ("Registrar asistencia", ["icono-asistencias", "iconoasistencias"], self._abrir_registrar_asistencia),
-            ("Nueva novedad", ["icono-operativas", "icononovedad", "iconooperativas"], self._abrir_nueva_novedad),
-            ("Agregar centro", ["icono-votacion", "iconovotacion"], self._abrir_agregar_centro),
+            ("Agregar trabajador", ["icono-trabajadores", "iconotrabajadores"], self._abrir_agregar_trabajador, "trabajadores"),
+            ("Registrar asistencia", ["icono-asistencias", "iconoasistencias"], self._abrir_registrar_asistencia, "asistencias"),
+            ("Nueva novedad", ["icono-operativas", "icononovedad", "iconooperativas"], self._abrir_nueva_novedad, "operativas"),
+            ("Agregar centro", ["icono-votacion", "iconovotacion"], self._abrir_agregar_centro, "votacion"),
+            ("Reportes", ["icono-reportes", "iconoreportes", "icono-reporte", "iconoreporte"], self._abrir_reportes, "reportes"),
         ]
-        for texto_btn, candidatos_icono, slot in botones_config:
+        for texto_btn, candidatos_icono, slot, clave_permiso in botones_config:
+            # Si el administrador ocultó el módulo a este usuario, tampoco se crea su acceso directo
+            if not self._permitido(clave_permiso):
+                continue
             icono = cargar_icono_svg(candidatos_icono, 18)
             btn = QPushButton((" " if icono else "") + texto_btn)
             if icono:
@@ -427,6 +524,8 @@ class VentanaInicioAdmin(QWidget):
             fila_botones.addWidget(btn, stretch=1)
 
         layout.addLayout(fila_botones)
+        if fila_botones.count() == 0:
+            tarjeta.hide()
         self.layout_contenido.addWidget(tarjeta)
 
     # ==================== SECCIÓN 4: GRÁFICA DE ESTADOS + HISTORIAL ====================
@@ -463,7 +562,7 @@ class VentanaInicioAdmin(QWidget):
         le.addWidget(contenedor_leyenda)
         le.addStretch()
 
-        # --- Tarjeta Derecha: Historial de asistencias / conexiones (con su propio scroll) ---
+        # --- Tarjeta Derecha: Historial de ingresos / conexiones (con su propio scroll) ---
         tarjeta_historial = QFrame()
         tarjeta_historial.setObjectName("tarjetaHistorialConexiones")
         tarjeta_historial.setStyleSheet(
@@ -474,7 +573,7 @@ class VentanaInicioAdmin(QWidget):
         lh.setContentsMargins(20, 16, 14, 16)
         lh.setSpacing(10)
 
-        lbl_titulo_hist = QLabel("Historial de asistencias")
+        lbl_titulo_hist = QLabel("Historial de ingresos")
         lbl_titulo_hist.setStyleSheet("font-size: 16px; font-weight: bold; color: #2c2c2c; border: none; background: transparent;")
         lh.addWidget(lbl_titulo_hist)
 
@@ -647,6 +746,8 @@ class VentanaInicioAdmin(QWidget):
             return
 
         self._cargar_catalogo_trabajadores()
+        conexion = None
+        cursor = None
         try:
             conexion = GestorBD().obtener_conexion()
             if not conexion:
@@ -661,58 +762,70 @@ class VentanaInicioAdmin(QWidget):
             self.lbl_fecha.setText(fecha_larga_es(hoy))
 
             # 1. Trabajadores por estado laboral (`estados_laborales` + `trabajadores`)
+            asegurar_columna_color_estado(conexion)
             cursor.execute("""
-                SELECT el.descripcion_estado AS estado,
+                SELECT el.id_estado_laboral AS id_estado,
+                       el.descripcion_estado AS estado,
+                       el.color_grafico AS color,
                        COUNT(t.cedula_trabajador) AS cantidad
                 FROM estados_laborales el
                 LEFT JOIN trabajadores t ON t.id_estado_laboral_fk = el.id_estado_laboral
-                GROUP BY el.id_estado_laboral, el.descripcion_estado
+                GROUP BY el.id_estado_laboral, el.descripcion_estado, el.color_grafico
                 ORDER BY cantidad DESC, el.descripcion_estado ASC
             """)
             filas_estados = cursor.fetchall()
 
-            nombres_estados = [str(f["estado"]).strip() for f in filas_estados]
-            mapa_colores = generar_colores_estados(nombres_estados)
+            # Colores fijos: cada estado conserva el color guardado en la base de datos
+            mapa_colores = asignar_colores_estados(conexion, filas_estados)
 
             segmentos = []
             total_trabajadores = 0
             retirados = 0
+            jubilados = 0
             for f in filas_estados:
                 nombre_est = str(f["estado"]).strip()
+                norm_est = normalizar(nombre_est)
                 cant = int(f["cantidad"] or 0)
                 total_trabajadores += cant
-                if "retirad" in normalizar(nombre_est):
+                if "retirad" in norm_est:
                     retirados += cant
+                if "jubilad" in norm_est:
+                    jubilados += cant
                 segmentos.append((nombre_est, cant, mapa_colores[nombre_est]))
 
-            activos = max(0, total_trabajadores - retirados)
-            self.card_activos.actualizar(activos, f"{retirados} retirados")
+            activos = max(0, total_trabajadores - jubilados - retirados)
+            self.card_activos.actualizar(activos, f"{jubilados} jubilados, {retirados} retirados")
             self.grafico_pastel.set_datos(segmentos)
             self._actualizar_leyenda_estados(segmentos)
 
-            # 2. Asistencia de hoy (solo trabajadores activos, excluyendo Retirado)
+            # 2. Asistencia de hoy (solo trabajadores activos, excluyendo jubilados y retirados)
             cursor.execute("""
                 SELECT COUNT(DISTINCT a.cedula_trabajador_fk) AS presentes
                 FROM asistencias a
                 JOIN trabajadores t ON a.cedula_trabajador_fk = t.cedula_trabajador
-                JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
-                WHERE a.fecha = %s AND LOWER(el.descripcion_estado) NOT LIKE '%retirad%'
+                LEFT JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
+                WHERE a.fecha = %s
+                  AND LOWER(COALESCE(el.descripcion_estado, '')) NOT LIKE '%jubilad%'
+                  AND LOWER(COALESCE(el.descripcion_estado, '')) NOT LIKE '%retirad%'
             """, (hoy,))
             presentes_hoy = int((cursor.fetchone() or {}).get("presentes") or 0)
             porc_asistencia = round((presentes_hoy / activos) * 100) if activos > 0 else 0
             self.card_asistencia.actualizar(f"{porc_asistencia} %", f"{presentes_hoy} de {activos} presentes")
 
-            # 3. Novedades en curso (`novedades_operativas`)
+            # 3. Novedades en curso: vacaciones y reposos vigentes.
+            # Todas las novedades tienen fecha de fin obligatoria.
             cursor.execute("""
-                SELECT COUNT(*) AS total_nov,
-                       SUM(CASE WHEN fecha_fin IS NULL THEN 1 ELSE 0 END) AS sin_fin
+                SELECT COUNT(*) AS total_nov
                 FROM novedades_operativas
-                WHERE fecha_inicio <= %s AND (fecha_fin IS NULL OR fecha_fin >= %s)
+                WHERE fecha_inicio <= %s
+                  AND fecha_fin >= %s
             """, (hoy, hoy))
             row_nov = cursor.fetchone() or {}
             total_nov = int(row_nov.get("total_nov") or 0)
-            sin_fin = int(row_nov.get("sin_fin") or 0)
-            self.card_novedades.actualizar(total_nov, f"{sin_fin} sin fecha de fin")
+            self.card_novedades.actualizar(
+                total_nov,
+                "vacaciones y reposos vigentes"
+            )
 
             # 4. Usuarios en línea y últimas conexiones (`usuarios.en_linea` y `usuarios.ultimo_acceso`)
             cursor.execute("""
@@ -742,20 +855,31 @@ class VentanaInicioAdmin(QWidget):
                     })
 
             self._poblar_historial_conexiones(conexiones, hoy)
-            cursor.close()
         except Exception as e:
             print(f"Error al cargar el inicio de administrador: {e}")
+        finally:
+            try:
+                if cursor:
+                    cursor.close()
+            except Exception:
+                pass
+            try:
+                if conexion:
+                    conexion.close()
+            except Exception:
+                pass
 
     def _cargar_datos_prueba(self):
         hoy = date.today()
         self.lbl_fecha.setText(fecha_larga_es(hoy))
-        self.card_activos.actualizar(6, "2 retirados")
+        self.card_activos.actualizar(6, "1 jubilados, 2 retirados")
         self.card_asistencia.actualizar("67 %", "4 de 6 presentes")
-        self.card_novedades.actualizar(3, "2 sin fecha de fin")
+        self.card_novedades.actualizar(3, "vacaciones y reposos vigentes")
         self.card_usuarios.actualizar(1, "de 6 cuentas")
 
         estados_demo = [
             ("Trabajador fijo", 6),
+            ("Jubilado", 1),
             ("Retirado", 2),
         ]
         mapa_colores = generar_colores_estados([nom for nom, _ in estados_demo])
@@ -785,7 +909,7 @@ class VentanaInicioAdmin(QWidget):
 
     def _cargar_catalogo_trabajadores(self):
         """Carga nombres y cédulas una sola vez por actualización de Inicio."""
-        if GestorBD is None:
+        if GestorBD is None or not self._permitido("trabajadores"):
             return
         conexion = None
         cursor = None
@@ -858,6 +982,8 @@ class VentanaInicioAdmin(QWidget):
             self.completer_trabajadores.complete()
 
     def _emitir_busqueda_trabajador(self, cedula):
+        if not self._permitido("trabajadores"):
+            return
         cedula = str(cedula or "").strip()
         if not cedula or cedula == self._ultima_cedula_emitida:
             return
@@ -897,7 +1023,19 @@ class VentanaInicioAdmin(QWidget):
                     return getattr(modulo, cls_nombre)
         return None
 
+    def _permitido(self, clave):
+        """True si el administrador no ha ocultado el módulo `clave` a este usuario."""
+        return self.permisos.get(clave, True)
+
+    def _abrir_reportes(self):
+        """Pide a la ventana principal abrir el módulo de reportes."""
+        if not self._permitido("reportes"):
+            return
+        self.abrir_reportes_solicitado.emit()
+
     def _abrir_agregar_trabajador(self):
+        if not self._permitido("trabajadores"):
+            return
         clase_modal = self._resolver_clase(
             ["trabajadores.registro_trabajadores", "trabajadores.registro_trabajadores_2"],
             ["RegistroTrabajadores", "VentanaRegistroTrabajador"],
@@ -910,6 +1048,8 @@ class VentanaInicioAdmin(QWidget):
             self.cargar_datos()
 
     def _abrir_registrar_asistencia(self):
+        if not self._permitido("asistencias"):
+            return
         clase_modal = self._resolver_clase(
             ["asistencias.registro_asistencia", "asistencias.registro_asistencia_2"],
             ["VentanaRegistroAsistencia"],
@@ -926,6 +1066,8 @@ class VentanaInicioAdmin(QWidget):
             self.cargar_datos()
 
     def _abrir_nueva_novedad(self):
+        if not self._permitido("operativas"):
+            return
         clase_modal = self._resolver_clase(
             ["operativas.registro_operativas", "operativas.registro_operativas_2", "operativas.registro_novedad"],
             ["VentanaRegistroOperativa", "VentanaRegistroNovedad"],
@@ -938,6 +1080,8 @@ class VentanaInicioAdmin(QWidget):
             self.cargar_datos()
 
     def _abrir_agregar_centro(self):
+        if not self._permitido("votacion"):
+            return
         clase_modal = self._resolver_clase(
             ["votacion.agregar_centro", "votacion.ventana_agregar_centro"],
             ["VentanaAgregarCentro"],

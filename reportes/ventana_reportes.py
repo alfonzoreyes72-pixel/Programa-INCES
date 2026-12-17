@@ -2,6 +2,7 @@ import sys
 import os
 import re
 import tempfile
+import unicodedata
 from datetime import date, datetime
 from math import ceil
 from pathlib import Path
@@ -31,6 +32,37 @@ except ImportError:
 
 # ==================== CONFIGURACIÓN DE LOS REPORTES ====================
 ORDEN = ["trabajadores", "asistencias", "usuarios", "novedades"]
+
+# ==================== PERMISOS POR ROL ====================
+# Tipos de reporte que puede generar cada nivel de usuario.
+#   Administrador    -> trabajadores, asistencias, usuarios y novedades
+#   Recursos Humanos -> trabajadores, asistencias y novedades (sin usuarios)
+#   Secretario/a     -> asistencias y novedades (sin usuarios ni trabajadores)
+REPORTES_POR_ROL = {
+    "administrador": ["trabajadores", "asistencias", "usuarios", "novedades"],
+    "recursos humanos": ["trabajadores", "asistencias", "novedades"],
+    "secretaria": ["asistencias", "novedades"],
+}
+
+
+def _normalizar_rol(texto):
+    """'Secretario/a' -> 'secretario/a' (sin tildes, en minúsculas y sin espacios extra)"""
+    texto = unicodedata.normalize("NFD", str(texto or "").strip())
+    return "".join(c for c in texto if unicodedata.category(c) != "Mn").lower()
+
+
+def tipos_permitidos_para_rol(rol):
+    """Lista (en el orden de ORDEN) de los reportes permitidos al rol; vacía si el rol no se reconoce"""
+    rol_norm = _normalizar_rol(rol)
+    if "admin" in rol_norm:
+        clave = "administrador"
+    elif "recursos humanos" in rol_norm:
+        clave = "recursos humanos"
+    elif "secretar" in rol_norm:
+        clave = "secretaria"
+    else:
+        return []
+    return [t for t in ORDEN if t in REPORTES_POR_ROL[clave]]
 
 TIPOS = {
     "trabajadores": {"titulo": "Trabajadores", "descripcion": "Todos sus datos", "reporte": "Reporte de trabajadores",
@@ -503,10 +535,14 @@ class TarjetaTipoReporte(QFrame):
 
 
 class VentanaReportes(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, rol="Administrador", parent=None):
         super().__init__(parent)
 
-        self.tipo_actual = "trabajadores"
+        # Reportes que este rol tiene permitidos (el primero será el que se muestra al abrir)
+        self.rol_usuario = rol
+        self.tipos_permitidos = tipos_permitidos_para_rol(rol)
+
+        self.tipo_actual = self.tipos_permitidos[0] if self.tipos_permitidos else None
         self.reporte = None  # Último reporte generado: filas, filtros, fecha
         self.pagina = 0
         self.filtros = {}  # tipo -> {clave: control}
@@ -525,7 +561,7 @@ class VentanaReportes(QWidget):
         layout_tipos = QHBoxLayout()
         layout_tipos.setSpacing(12)
         self.tarjetas_tipo = {}
-        for clave in ORDEN:
+        for clave in self.tipos_permitidos:
             tarjeta = TarjetaTipoReporte(clave)
             tarjeta.cliqueada.connect(self.cambiar_tipo)
             self.tarjetas_tipo[clave] = tarjeta
@@ -550,7 +586,7 @@ class VentanaReportes(QWidget):
         sin_fondo = "border: none; background: transparent;"
 
         fila_titulo = QHBoxLayout()
-        self.lbl_titulo_panel = QLabel(TIPOS[self.tipo_actual]["reporte"])
+        self.lbl_titulo_panel = QLabel(TIPOS[self.tipo_actual]["reporte"] if self.tipo_actual else "Reportes")
         self.lbl_titulo_panel.setStyleSheet(f"font-size: 18px; font-weight: bold; color: #2c2c2c; {sin_fondo}")
         lbl_pista = QLabel("Los filtros cambian según el reporte")
         lbl_pista.setStyleSheet(f"font-size: 12px; color: #777777; {sin_fondo}")
@@ -700,7 +736,10 @@ class VentanaReportes(QWidget):
 
         # Datos iniciales
         self.cargar_catalogos()
-        self.cambiar_tipo("trabajadores")
+        if self.tipo_actual:
+            self.cambiar_tipo(self.tipo_actual)
+        else:
+            self._bloquear_sin_acceso()
 
     # ==================== CONSTRUCCIÓN DE FILTROS ====================
     def _crear_boton(self, texto_boton, icono, estilo, ancho_minimo):
@@ -831,7 +870,20 @@ class VentanaReportes(QWidget):
         self.cargar_catalogos()
 
     # ==================== TIPO DE REPORTE Y FILTROS ====================
+    def _bloquear_sin_acceso(self):
+        """Rol sin ningún reporte permitido: se desactiva todo el panel"""
+        for control in (self.txt_buscar, self.btn_columnas, self.btn_limpiar, self.btn_generar,
+                        self.btn_pdf, self.btn_excel, self.pila_filtros, self.cmb_por_pagina):
+            control.setEnabled(False)
+        self.lbl_contador.setText("Sin acceso")
+        self.lbl_mensaje.setText("Tu rol no tiene permiso para generar reportes.")
+        self.pila_vista.setCurrentIndex(0)
+        self._actualizar_paginacion(0, 1)
+
     def cambiar_tipo(self, clave):
+        # Defensa: nunca se cambia a un reporte que el rol no tiene permitido
+        if clave not in self.tipos_permitidos:
+            return
         self.tipo_actual = clave
         for k, tarjeta in self.tarjetas_tipo.items():
             tarjeta.set_activa(k == clave)
@@ -843,6 +895,11 @@ class VentanaReportes(QWidget):
         self.reporte = None
         self.pagina = 0
         self.actualizar_vista()
+
+    def ir_al_primer_reporte(self):
+        """Sitúa la ventana en el primer reporte que el rol tiene permitido (si hay alguno)"""
+        if self.tipos_permitidos:
+            self.cambiar_tipo(self.tipos_permitidos[0])
 
     def limpiar_filtros(self):
         for clave, control in self.filtros[self.tipo_actual].items():
@@ -1143,6 +1200,9 @@ class VentanaReportes(QWidget):
     # ==================== GENERAR Y MOSTRAR ====================
     def generar_reporte(self):
         tipo = self.tipo_actual
+        if tipo not in self.tipos_permitidos:
+            QMessageBox.warning(self, "Acceso denegado", "Tu rol no tiene permiso para generar este reporte.")
+            return
         buscar = self.txt_buscar.text().strip()
 
         error = None
@@ -1249,6 +1309,8 @@ class VentanaReportes(QWidget):
         """Abre la ventana de exportación con el reporte generado y las columnas que están visibles"""
         if not self.reporte or not self.reporte["filas"]:
             return
+        if self.reporte["tipo"] not in self.tipos_permitidos:
+            return
 
         columnas = self.columnas_actuales()
         titulo = TIPOS[self.reporte["tipo"]]["reporte"]
@@ -1269,7 +1331,7 @@ class VentanaReportes(QWidget):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
-    ventana = VentanaReportes()
+    ventana = VentanaReportes(rol="Administrador")
     ventana.setStyleSheet("background-color: #bfbdbe;")
     ventana.resize(1100, 700)
     ventana.show()

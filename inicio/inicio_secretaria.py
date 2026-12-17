@@ -434,8 +434,9 @@ class VentanaInicioSecretaria(QWidget):
 
     ANCHO_COLUMNA_TIPO = 170  # Ancho mínimo de la columna central (pastilla del tipo de novedad)
 
-    def __init__(self, parent=None, id_usuario=None, nombre_usuario="Rolando", modo_prueba=False):
+    def __init__(self, parent=None, id_usuario=None, nombre_usuario="Rolando", modo_prueba=False, permisos=None):
         super().__init__(parent)
+        self.permisos = permisos if permisos is not None else {}
         self.id_usuario = id_usuario
         self.nombre_usuario = nombre_usuario
         self.modo_prueba = modo_prueba
@@ -524,6 +525,7 @@ class VentanaInicioSecretaria(QWidget):
         if icono_lupa:
             self.txt_revisar_asistencia.addAction(icono_lupa, QLineEdit.ActionPosition.LeadingPosition)
         self.txt_revisar_asistencia.returnPressed.connect(self._revisar_asistencia_trabajador)
+        self.txt_revisar_asistencia.setVisible(self._permitido("asistencias"))
 
         layout.addLayout(izq, stretch=1)
         layout.addWidget(self.txt_revisar_asistencia, alignment=Qt.AlignmentFlag.AlignVCenter)
@@ -565,14 +567,19 @@ class VentanaInicioSecretaria(QWidget):
                 "Registrar asistencia",
                 ["icono-asistencia", "iconoasistencia", "icono-asistencias", "iconoasistencias"],
                 self._abrir_registrar_asistencia,
+                "asistencias",
             ),
             (
                 "Reportes",
                 ["icono-reportes", "iconoreportes", "icono-reporte", "iconoreporte"],
                 self._abrir_reportes,
+                "reportes",
             ),
         ]
-        for texto_btn, candidatos_icono, slot in botones_config:
+        for texto_btn, candidatos_icono, slot, clave_permiso in botones_config:
+            # Si el administrador ocultó el módulo a este usuario, tampoco se crea su acceso directo
+            if not self._permitido(clave_permiso):
+                continue
             icono = cargar_icono_svg(candidatos_icono, 18)
             btn = QPushButton((" " if icono else "") + texto_btn)
             if icono:
@@ -620,6 +627,9 @@ class VentanaInicioSecretaria(QWidget):
 
         fila_rapido.addWidget(self.txt_registro_rapido, stretch=1)
         fila_rapido.addWidget(self.btn_registrar_rapido)
+        # El registro rápido registra asistencias: solo se muestra con acceso a Asistencias
+        self.txt_registro_rapido.setVisible(self._permitido("asistencias"))
+        self.btn_registrar_rapido.setVisible(self._permitido("asistencias"))
         layout.addLayout(fila_rapido)
 
         self.lbl_estado_rapido = QLabel("")
@@ -628,6 +638,8 @@ class VentanaInicioSecretaria(QWidget):
         self.lbl_estado_rapido.hide()
         layout.addWidget(self.lbl_estado_rapido)
 
+        if not self._permitido("asistencias") and not self._permitido("reportes"):
+            tarjeta.hide()
         self.layout_contenido.addWidget(tarjeta)
 
     # ==================== SECCIÓN 4: ASISTENCIAS DEL DÍA + NOVEDADES ACTIVAS ====================
@@ -853,6 +865,8 @@ class VentanaInicioSecretaria(QWidget):
 
     def _sincronizar_catalogo_rapido(self):
         """Carga únicamente trabajadores reales cuando la ventana está integrada."""
+        if not self._permitido("asistencias"):
+            return
         if self.modo_prueba:
             self._trabajadores_rapidos = [
                 {"cedula": "12345678", "nombre": "José Rojas", "texto": "12345678 - José Rojas"},
@@ -1109,6 +1123,8 @@ class VentanaInicioSecretaria(QWidget):
 
     # ==================== REVISAR ASISTENCIA (MODAL TIPO VENTANA ERROR) ====================
     def _revisar_asistencia_trabajador(self):
+        if not self._permitido("asistencias"):
+            return
         consulta = self.txt_revisar_asistencia.text().strip()
         if not consulta:
             return
@@ -1224,11 +1240,15 @@ class VentanaInicioSecretaria(QWidget):
         self._registrar_rapido()
 
     def _mostrar_aviso_rapido(self, mensaje, color="#0833a2"):
+        if not self._permitido("asistencias"):
+            return
         self.lbl_estado_rapido.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {color}; background: transparent;")
         self.lbl_estado_rapido.setText(mensaje)
         self.lbl_estado_rapido.show()
 
     def _registrar_rapido(self):
+        if not self._permitido("asistencias"):
+            return
         texto = self.txt_registro_rapido.text().strip()
         if not texto:
             self._mostrar_aviso_rapido("Escribe el nombre o la cédula del trabajador.", "#b45309")
@@ -1363,6 +1383,8 @@ class VentanaInicioSecretaria(QWidget):
         return None
 
     def _abrir_registrar_asistencia(self):
+        if not self._permitido("asistencias"):
+            return
         clase_modal = self._resolver_clase(
             ["asistencias.registro_asistencia_3", "registro_asistencia_3", "asistencias.registro_asistencia"],
             ["VentanaRegistroAsistencia"],
@@ -1375,6 +1397,8 @@ class VentanaInicioSecretaria(QWidget):
             self.cargar_datos()
 
     def _abrir_nueva_novedad(self):
+        if not self._permitido("operativas"):
+            return
         clase_modal = self._resolver_clase(
             ["operativas.registro_operativas", "operativas.registro_operativas_2", "operativas.registro_novedad"],
             ["VentanaRegistroOperativa", "VentanaRegistroNovedad"],
@@ -1386,7 +1410,13 @@ class VentanaInicioSecretaria(QWidget):
         if dialogo.exec():
             self.cargar_datos()
 
+    def _permitido(self, clave):
+        """True si el administrador no ha ocultado el módulo `clave` a este usuario."""
+        return self.permisos.get(clave, True)
+
     def _abrir_reportes(self):
+        if not self._permitido("reportes"):
+            return
         self.abrir_reportes_solicitado.emit()
 
 
