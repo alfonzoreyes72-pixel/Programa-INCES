@@ -100,15 +100,12 @@ class PestanaHistorial(QWidget):
         self.btn_corregir.setEnabled(False)
         self.btn_corregir.setToolTip("Selecciona un registro para corregirlo")
         self.btn_corregir.clicked.connect(self.corregir)
-        self.btn_exportar = crear_boton("Exportar", None, ESTILO_BOTON_SECUNDARIO, 110)
-        self.btn_exportar.clicked.connect(self.exportar)
 
         fila_filtros.addWidget(self._etiquetado("Desde", self.date_desde))
         fila_filtros.addWidget(self._etiquetado("Hasta", self.date_hasta))
         fila_filtros.addWidget(self.txt_buscar, stretch=1)
         fila_filtros.addWidget(self.cmb_departamento)
         fila_filtros.addWidget(self.btn_corregir)
-        fila_filtros.addWidget(self.btn_exportar)
         lp.addLayout(fila_filtros)
 
         # ---------- Tabla ----------
@@ -197,7 +194,8 @@ class PestanaHistorial(QWidget):
                 FROM asistencias a
                 JOIN trabajadores t ON a.cedula_trabajador_fk = t.cedula_trabajador
                 LEFT JOIN departamentos d ON t.id_departamento_fk = d.id_departamento
-                WHERE a.fecha BETWEEN %s AND %s
+                LEFT JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
+                WHERE a.fecha BETWEEN %s AND %s AND {SQL_SOLO_ACTIVOS}
             """
             params = [desde, hasta]
             id_departamento = self.cmb_departamento.currentData()
@@ -280,9 +278,3 @@ class PestanaHistorial(QWidget):
             return
         if dialogo.exec():
             self.cargar()
-
-    def exportar(self):
-        QMessageBox.information(
-            self, "Exportar",
-            "El reporte de asistencias, en PDF o Excel, se genera desde la ventana de Reportes."
-        )

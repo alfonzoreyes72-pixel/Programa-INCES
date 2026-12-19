@@ -3,20 +3,20 @@ import os
 
 from PyQt6.QtWidgets import (
     QApplication, QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QFrame, QLineEdit, QPushButton,
-    QLabel, QTimeEdit, QSpinBox, QDoubleSpinBox, QCheckBox, QCompleter, QMessageBox
+    QLabel, QTimeEdit, QSpinBox, QCheckBox, QCompleter, QMessageBox
 )
-from PyQt6.QtCore import Qt, QTime
+from PyQt6.QtCore import Qt, QTime, QStringListModel
 from PyQt6.QtGui import QPalette, QColor
 
 try:
     from .asistencias_comunes import (
-        ESTILO_VENTANA_MODAL, ESTILO_BOTON_CANCELAR, ESTILO_BOTON_GUARDAR, DIAS_CORTOS, crear_icono_flecha,
+        ESTILO_VENTANA_MODAL, ESTILO_BOTON_CANCELAR, ESTILO_BOTON_GUARDAR, DIAS_CORTOS, NUM_DIAS, crear_icono_flecha,
         cargar_trabajadores_activos, cargar_horarios, horario_de_defecto, escribir, preparar_base_de_datos,
         normalizar, hora_sql
     )
 except ImportError:
     from asistencias_comunes import (
-        ESTILO_VENTANA_MODAL, ESTILO_BOTON_CANCELAR, ESTILO_BOTON_GUARDAR, DIAS_CORTOS, crear_icono_flecha,
+        ESTILO_VENTANA_MODAL, ESTILO_BOTON_CANCELAR, ESTILO_BOTON_GUARDAR, DIAS_CORTOS, NUM_DIAS, crear_icono_flecha,
         cargar_trabajadores_activos, cargar_horarios, horario_de_defecto, escribir, preparar_base_de_datos,
         normalizar, hora_sql
     )
@@ -62,11 +62,14 @@ def de_qtime(t):
 
 class VentanaHorarioLaboral(QDialog):
     """
-    Ventana modal para ajustar la entrada, la salida, la tolerancia, las horas por semana y los días
-    laborables: del horario general o del de un trabajador en particular.
+    Ventana modal para ajustar la entrada, la salida, la tolerancia y los días laborables (de lunes a viernes):
+    del horario general o del de un trabajador en particular.
+    La meta semanal no se escribe: se calcula con las horas de cada jornada y los días que trabaja.
+
+    Si se da 'cedula', la ventana se abre con el horario de ese trabajador ya cargado y listo para modificar.
     """
 
-    def __init__(self, parent=None, modo_prueba=False):
+    def __init__(self, parent=None, modo_prueba=False, cedula=None):
         super().__init__(parent)
 
         # En modo prueba la ventana funciona completa pero NO escribe en la base de datos
@@ -82,7 +85,7 @@ class VentanaHorarioLaboral(QDialog):
         self.opciones = {}  # texto normalizado -> cédula (None = general)
 
         self.setWindowTitle("Horarios laborales" + (" (modo prueba)" if modo_prueba else ""))
-        self.setFixedSize(560, 700)
+        self.setFixedSize(560, 640)
         self.setPalette(paleta_clara())
         self.setStyleSheet(ESTILO_VENTANA_MODAL.replace("__FLECHA__", crear_icono_flecha()))
 
@@ -152,13 +155,6 @@ class VentanaHorarioLaboral(QDialog):
         self.spin_tolerancia.setFixedHeight(36)
         form.addRow("Tolerancia de entrada:", self.spin_tolerancia)
 
-        self.spin_horas = QDoubleSpinBox()
-        self.spin_horas.setRange(0, 84)
-        self.spin_horas.setSingleStep(0.5)
-        self.spin_horas.setDecimals(1)
-        self.spin_horas.setSuffix(" h")
-        self.spin_horas.setFixedHeight(36)
-        form.addRow("Horas por semana:", self.spin_horas)
         layout_card.addLayout(form)
 
         lbl_dias = QLabel("Días laborables:")
@@ -166,10 +162,10 @@ class VentanaHorarioLaboral(QDialog):
         fila_dias = QHBoxLayout()
         fila_dias.setSpacing(6)
         self.botones_dias = []
-        for i, nombre in enumerate(DIAS_CORTOS):
+        for i, nombre in enumerate(DIAS_CORTOS[:NUM_DIAS]):
             boton = QPushButton(nombre)
             boton.setCheckable(True)
-            boton.setFixedSize(54, 30)
+            boton.setFixedSize(70, 30)
             boton.setCursor(Qt.CursorShape.PointingHandCursor)
             boton.setStyleSheet(ESTILO_DIA)
             boton.toggled.connect(self.actualizar_resumen)
@@ -207,11 +203,23 @@ class VentanaHorarioLaboral(QDialog):
 
         for control in (self.time_entrada, self.time_salida):
             control.timeChanged.connect(self.actualizar_resumen)
-        self.spin_horas.valueChanged.connect(self.actualizar_resumen)
 
         self.refrescar_lista()
         self.txt_seleccion.setText(TEXTO_GENERAL)
         self.cargar_horario(None)
+        if cedula is not None:
+            self.abrir_para(cedula)
+
+    def abrir_para(self, cedula):
+        """Deja cargado el horario de un trabajador; si usaba el general, queda listo para darle uno propio"""
+        trabajador = next((t for t in self.trabajadores if t["cedula"] == cedula), None)
+        if trabajador is None:
+            return
+        self.txt_seleccion.setText(trabajador["texto"])
+        self.cargar_horario(cedula)
+        if cedula not in self.propios:
+            self.chk_general.setChecked(False)
+            self.lbl_aviso.setText("Este trabajador usa el horario general. Al guardar tendrá un horario propio.")
 
     # ==================== SELECCIÓN ====================
     def refrescar_lista(self):
@@ -223,27 +231,32 @@ class VentanaHorarioLaboral(QDialog):
             textos.append(etiqueta)
             self.opciones[normalizar(etiqueta)] = t["cedula"]
             self.opciones[normalizar(t["texto"])] = t["cedula"]
-        from PyQt6.QtCore import QStringListModel
         self.completador.setModel(QStringListModel(textos, self.completador))
 
     def al_elegir(self, escrito):
         clave = normalizar(escrito)
         if not clave or clave in (normalizar("general"), normalizar(TEXTO_GENERAL)):
-            self.cargar_horario(None)
+            self.elegir(None)
             return
         if clave in self.opciones:
-            self.cargar_horario(self.opciones[clave])
+            self.elegir(self.opciones[clave])
             return
         # Un nombre o una cédula escritos a medias: si coincide con uno solo, se usa
         coincidencias = [t for t in self.trabajadores
                          if clave in normalizar(t["nombre"]) or clave == str(t["cedula"])]
         if len(coincidencias) == 1:
             self.txt_seleccion.setText(coincidencias[0]["texto"])
-            self.cargar_horario(coincidencias[0]["cedula"])
+            self.elegir(coincidencias[0]["cedula"])
         else:
             self.seleccion_valida = False
             self.lbl_aviso.setText("Elige un trabajador de la lista." if coincidencias else "No se encontró ese trabajador.")
             self.actualizar_estado_campos()
+
+    def elegir(self, cedula):
+        """Carga el horario de la selección, salvo que ya sea la que está abierta (así no se pierden cambios sin guardar)"""
+        if self.seleccion_valida and cedula == self.cedula_actual:
+            return
+        self.cargar_horario(cedula)
 
     def cargar_horario(self, cedula):
         self.seleccion_valida = True
@@ -261,7 +274,6 @@ class VentanaHorarioLaboral(QDialog):
         self.time_entrada.setTime(a_qtime(horario["entrada"]))
         self.time_salida.setTime(a_qtime(horario["salida"]))
         self.spin_tolerancia.setValue(int(horario["tolerancia"]))
-        self.spin_horas.setValue(float(horario["horas_semana"]))
         for i, boton in enumerate(self.botones_dias):
             boton.blockSignals(True)
             boton.setChecked(i in horario["dias"])
@@ -278,7 +290,7 @@ class VentanaHorarioLaboral(QDialog):
     def actualizar_estado_campos(self, *_):
         """Si se usa el horario general (o la selección no es válida), los campos quedan bloqueados"""
         editable = self.seleccion_valida and not (self.cedula_actual is not None and self.chk_general.isChecked())
-        for control in (self.time_entrada, self.time_salida, self.spin_tolerancia, self.spin_horas, *self.botones_dias):
+        for control in (self.time_entrada, self.time_salida, self.spin_tolerancia, *self.botones_dias):
             control.setEnabled(editable)
         self.btn_guardar.setEnabled(self.seleccion_valida)
         self.actualizar_resumen()
@@ -289,11 +301,8 @@ class VentanaHorarioLaboral(QDialog):
         if diario <= 0 or dias == 0:
             self.lbl_resumen.setText("")
             return
-        total = diario * dias
-        texto = f"El horario cubre {total:g} h por semana ({diario:g} h × {dias} día" + ("" if dias == 1 else "s") + ")."
-        if abs(total - self.spin_horas.value()) > 0.01:
-            texto += f" Las horas por semana indicadas son {self.spin_horas.value():g} h."
-        self.lbl_resumen.setText(texto)
+        self.lbl_resumen.setText(
+            f"Meta semanal: {diario * dias:g} h ({diario:g} h × {dias} día" + ("" if dias == 1 else "s") + ").")
 
     # ==================== GUARDADO ====================
     def guardar(self):
@@ -311,9 +320,6 @@ class VentanaHorarioLaboral(QDialog):
             if not dias:
                 QMessageBox.warning(self, "Días laborables", "Marca al menos un día laborable.")
                 return
-            if self.spin_horas.value() <= 0:
-                QMessageBox.warning(self, "Horas por semana", "Las horas por semana deben ser mayores que cero.")
-                return
 
         # Modo prueba: se valida todo pero no se escribe en la base de datos
         if self.modo_prueba:
@@ -328,8 +334,9 @@ class VentanaHorarioLaboral(QDialog):
                 escribir("DELETE FROM horarios_trabajadores WHERE cedula_trabajador_fk = %s", (self.cedula_actual,))
                 self.propios.pop(self.cedula_actual, None)
             else:
+                horas_semana = round((salida - entrada).total_seconds() / 3600 * len(dias), 2)
                 valores = (hora_sql(entrada), hora_sql(salida), self.spin_tolerancia.value(),
-                           self.spin_horas.value(), ",".join(str(d) for d in dias))
+                           horas_semana, ",".join(str(d) for d in dias))
                 if self.cedula_actual is None:
                     escribir(
                         "UPDATE horarios_trabajadores SET hora_entrada = %s, hora_salida = %s, tolerancia_min = %s, "

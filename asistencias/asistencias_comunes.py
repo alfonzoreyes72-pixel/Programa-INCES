@@ -24,6 +24,14 @@ DIAS_CORTOS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
 DIAS_LARGOS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 
+# El módulo trabaja de lunes a viernes (0 = lunes ... 4 = viernes)
+NUM_DIAS = 5
+
+# Los trabajadores con estos estados laborales no aparecen en ninguna parte del módulo de asistencias.
+# SQL_SOLO_ACTIVOS se usa en las consultas que tengan la tabla estados_laborales con el alias "el".
+ESTADOS_EXCLUIDOS = ("Retirado", "Jubilado")
+SQL_SOLO_ACTIVOS = "COALESCE(el.descripcion_estado, '') NOT IN (" + ", ".join(f"'{e}'" for e in ESTADOS_EXCLUIDOS) + ")"
+
 # Horario que se usa cuando el trabajador no tiene uno propio ni existe el general en la base de datos
 HORARIO_POR_DEFECTO = {
     "entrada": timedelta(hours=8),
@@ -131,7 +139,8 @@ def crear_boton(texto, icono, estilo, ancho_minimo, alto=36):
     boton.setFixedHeight(alto)
     boton.setMinimumWidth(ancho_minimo)
     boton.setCursor(Qt.CursorShape.PointingHandCursor)
-    boton.setStyleSheet(estilo)
+    # Si el radio es mayor que la mitad de la altura, Qt dibuja las esquinas cuadradas: se ajusta a la altura
+    boton.setStyleSheet(estilo.replace("border-radius: 18px", f"border-radius: {alto // 2}px"))
     return boton
 
 
@@ -284,8 +293,14 @@ def escribir(sql, params=()):
         cursor.close()
 
 
+_cache_columnas = {}
+
+
 def columnas_de(tabla):
-    return {f["Field"] for f in ejecutar(f"SHOW COLUMNS FROM {tabla}")}
+    """Columnas de una tabla (se consultan una sola vez; se renuevan al preparar la base de datos)"""
+    if tabla not in _cache_columnas:
+        _cache_columnas[tabla] = {f["Field"] for f in ejecutar(f"SHOW COLUMNS FROM {tabla}")}
+    return _cache_columnas[tabla]
 
 
 def ahora_servidor():
@@ -356,6 +371,7 @@ def preparar_base_de_datos():
 
         conexion.commit()
         cursor.close()
+        _cache_columnas.clear()
         _preparada = True
     except Exception as e:
         print(f"Error al preparar la base de datos de asistencias: {e}")
@@ -367,14 +383,22 @@ def horario_de_defecto():
     return {**HORARIO_POR_DEFECTO, "dias": set(HORARIO_POR_DEFECTO["dias"])}
 
 
+def horas_de_meta(entrada, salida, dias):
+    """Meta semanal en horas: horas de cada jornada x días laborables (8 h x 5 días = 40 h)"""
+    return max(0.0, (salida - entrada).total_seconds() / 3600 * len(dias))
+
+
 def _horario_desde_fila(fila):
     dias = {int(x) for x in str(fila.get("dias_laborables") or "").split(",") if x.strip().isdigit()}
+    dias = {d for d in dias if d < NUM_DIAS} or set(HORARIO_POR_DEFECTO["dias"])
+    entrada = a_timedelta(fila.get("hora_entrada")) or HORARIO_POR_DEFECTO["entrada"]
+    salida = a_timedelta(fila.get("hora_salida")) or HORARIO_POR_DEFECTO["salida"]
     return {
-        "entrada": a_timedelta(fila.get("hora_entrada")) or HORARIO_POR_DEFECTO["entrada"],
-        "salida": a_timedelta(fila.get("hora_salida")) or HORARIO_POR_DEFECTO["salida"],
+        "entrada": entrada,
+        "salida": salida,
         "tolerancia": int(fila.get("tolerancia_min") or 0),
-        "horas_semana": float(fila.get("horas_semana") or 0),
-        "dias": dias or set(HORARIO_POR_DEFECTO["dias"]),
+        "horas_semana": horas_de_meta(entrada, salida, dias),  # se calcula, no se lee de la base de datos
+        "dias": dias,
     }
 
 
@@ -421,19 +445,17 @@ def segundos_trabajados(entrada, salida, ahora_td=None):
 
 # ==================== TRABAJADORES ====================
 def cargar_trabajadores_activos():
-    """Trabajadores que no están retirados: [{'cedula', 'nombre', 'texto', 'departamento'}]"""
-    filas = ejecutar_seguro("""
-        SELECT t.cedula_trabajador, t.nombres, t.apellidos, d.nombre_departamento,
-               el.descripcion_estado AS estado_laboral
+    """Trabajadores que no están retirados ni jubilados: [{'cedula', 'nombre', 'texto', 'departamento'}]"""
+    filas = ejecutar_seguro(f"""
+        SELECT t.cedula_trabajador, t.nombres, t.apellidos, d.nombre_departamento
         FROM trabajadores t
         LEFT JOIN departamentos d ON t.id_departamento_fk = d.id_departamento
         LEFT JOIN estados_laborales el ON t.id_estado_laboral_fk = el.id_estado_laboral
+        WHERE {SQL_SOLO_ACTIVOS}
         ORDER BY t.nombres, t.apellidos
     """)
     resultado = []
     for f in filas:
-        if "retirado" in texto(f["estado_laboral"]).lower():
-            continue
         nombre = f"{f['nombres']} {f['apellidos']}".strip()
         resultado.append({
             "cedula": f["cedula_trabajador"], "nombre": nombre,
