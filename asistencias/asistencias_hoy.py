@@ -6,7 +6,7 @@ from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QFrame, QLineEdit, QPushButton, QLabel,
     QComboBox, QListView, QScrollArea, QCompleter, QSizePolicy, QMessageBox
 )
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, QEvent, pyqtSignal
 from PyQt6.QtGui import QIcon
 
 try:
@@ -171,6 +171,7 @@ class PestanaHoy(QWidget):
         self.ultimo = None  # Última acción, para poder deshacerla
         self.ahora = None
         self.hoy = None
+        self._ignorar_activacion_popup = False
 
         self.setStyleSheet("background: transparent;")
         layout_principal = QVBoxLayout(self)
@@ -228,8 +229,10 @@ class PestanaHoy(QWidget):
             QListView::item { min-height: 28px; padding-left: 8px; }
         """)
         self.txt_rapido.setCompleter(self.completador)
-        self.completador.activated.connect(self.registrar_rapido)
-        self.txt_rapido.returnPressed.connect(lambda: self.registrar_rapido(self.txt_rapido.text()))
+        self.txt_rapido.installEventFilter(self)
+        self.completador.popup().installEventFilter(self)
+        self.completador.activated.connect(self._al_activar_completador)
+        self.txt_rapido.returnPressed.connect(self._al_presionar_enter_rapido)
 
         self.btn_registrar = crear_boton("Registrar", None, ESTILO_BOTON_AZUL, 130, 40)
         self.btn_registrar.clicked.connect(lambda: self.registrar_rapido(self.txt_rapido.text()))
@@ -494,11 +497,86 @@ class PestanaHoy(QWidget):
             self.widgets_filas.append(aviso)
 
     # ==================== REGISTRO ====================
+    def _coincidencias_rapidas(self, escrito):
+        texto_norm = normalizar(escrito)
+        digitos = "".join(c for c in str(escrito or "") if c.isdigit())
+        if not texto_norm and not digitos:
+            return []
+
+        coincidencias = []
+        for t in self.trabajadores:
+            nombre_norm = normalizar(t.get("nombre", ""))
+            texto_item_norm = normalizar(t.get("texto", ""))
+            cedula_str = str(t.get("cedula", ""))
+            if (
+                (texto_norm and (texto_norm in nombre_norm or texto_norm in texto_item_norm))
+                or (digitos and digitos in cedula_str)
+            ):
+                coincidencias.append(t)
+        return coincidencias
+
+    def _texto_seleccionado_en_popup(self):
+        popup = self.completador.popup()
+        if popup is None or not popup.isVisible():
+            return None
+
+        indice = popup.currentIndex()
+        if not indice.isValid():
+            indice = self.completador.completionModel().index(0, 0)
+        if not indice.isValid():
+            return None
+
+        texto = self.completador.completionModel().data(indice, Qt.ItemDataRole.DisplayRole)
+        return str(texto) if texto else None
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            popup = self.completador.popup()
+            if obj is self.txt_rapido and popup is not None and popup.isVisible():
+                texto_elegido = self._texto_seleccionado_en_popup()
+                self._ignorar_activacion_popup = True
+                popup.hide()
+                if texto_elegido:
+                    self.registrar_rapido(texto_elegido)
+                else:
+                    self.registrar_rapido(self.txt_rapido.text())
+                return True
+            if obj is popup and popup is not None and popup.isVisible():
+                texto_elegido = self._texto_seleccionado_en_popup()
+                self._ignorar_activacion_popup = True
+                popup.hide()
+                if texto_elegido:
+                    self.registrar_rapido(texto_elegido)
+                else:
+                    self.registrar_rapido(self.txt_rapido.text())
+                return True
+        return super().eventFilter(obj, event)
+
+    def _al_activar_completador(self, escrito):
+        if self._ignorar_activacion_popup:
+            self._ignorar_activacion_popup = False
+            return
+        self.registrar_rapido(escrito)
+
+    def _al_presionar_enter_rapido(self):
+        popup = self.completador.popup()
+        if popup is not None and popup.isVisible():
+            texto_elegido = self._texto_seleccionado_en_popup()
+            self._ignorar_activacion_popup = True
+            popup.hide()
+            self.registrar_rapido(texto_elegido or self.txt_rapido.text())
+            return
+        self.registrar_rapido(self.txt_rapido.text())
+
     def registrar_rapido(self, escrito):
         cedula, error = resolver_trabajador(escrito, self.trabajadores)
         if cedula is None:
-            self.mostrar_resultado(error, "#d32f2f")
-            return
+            coincidencias = self._coincidencias_rapidas(escrito)
+            if coincidencias:
+                cedula = coincidencias[0]["cedula"]
+            else:
+                self.mostrar_resultado(error, "#d32f2f")
+                return
         if self.registrar_para(cedula):
             self.txt_rapido.clear()
             self.txt_rapido.setFocus()

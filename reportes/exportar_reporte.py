@@ -14,11 +14,12 @@ from PyQt6.QtWidgets import (
     QLineEdit, QComboBox, QListView, QPushButton, QLabel, QCheckBox,
     QButtonGroup, QFileDialog, QMessageBox
 )
-from PyQt6.QtCore import Qt, QRectF, QSizeF, QMarginsF, QUrl, QStandardPaths, QPointF
+from PyQt6.QtCore import Qt, QRectF, QSize, QSizeF, QMarginsF, QUrl, QStandardPaths, QPointF
 from PyQt6.QtGui import (
     QPalette, QColor, QPixmap, QPainter, QPen, QPolygonF, QFont, QImage,
-    QTextDocument, QPdfWriter, QPageSize, QPageLayout, QDesktopServices
+    QTextDocument, QPdfWriter, QPageSize, QPageLayout, QDesktopServices, QIcon
 )
+from PyQt6.QtSvg import QSvgRenderer
 
 
 # ==================== RUTAS AUTOCALCULABLES ====================
@@ -29,6 +30,12 @@ CARPETAS_IMAGENES = [
     os.path.join(_DIRECTORIO, '..', 'imagenes'),
     os.path.join(_DIRECTORIO, 'imagenes'),
 ]
+_cache_iconos = {}
+
+ICONOS_EXPORTAR = {
+    "pdf": "iconoreportespdf",
+    "excel": "iconoreportesexel",
+}
 
 
 def _clave_nombre(texto):
@@ -36,7 +43,7 @@ def _clave_nombre(texto):
     return re.sub(r"[^a-z0-9]", "", os.path.splitext(str(texto))[0].lower())
 
 
-def buscar_imagen(clave, extensiones=(".png", ".jpg", ".jpeg")):
+def buscar_imagen(clave, extensiones=(".png", ".jpg", ".jpeg", ".svg")):
     for carpeta in CARPETAS_IMAGENES:
         carpeta = os.path.abspath(carpeta)
         if not os.path.isdir(carpeta):
@@ -45,6 +52,47 @@ def buscar_imagen(clave, extensiones=(".png", ".jpg", ".jpeg")):
             if archivo.lower().endswith(extensiones) and _clave_nombre(archivo) == clave:
                 return os.path.join(carpeta, archivo)
     return None
+
+
+def cargar_pixmap_svg(clave, alto):
+    """Dibuja un SVG con el alto indicado (manteniendo proporción) y nitidez para pantallas HD"""
+    llave = (clave, alto)
+    if llave in _cache_iconos:
+        return _cache_iconos[llave]
+
+    pixmap = None
+    ruta = buscar_imagen(clave, extensiones=(".svg",))
+    if ruta:
+        renderer = QSvgRenderer(ruta)
+        if renderer.isValid():
+            tam = renderer.defaultSize()
+            proporcion = tam.width() / tam.height() if tam.height() else 1
+            escala = 2
+            alto_px = int(alto * escala)
+            ancho_px = max(1, int(round(alto_px * proporcion)))
+            pixmap = QPixmap(ancho_px, alto_px)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pixmap)
+            renderer.render(painter)
+            painter.end()
+            pixmap.setDevicePixelRatio(escala)
+
+    _cache_iconos[llave] = pixmap
+    return pixmap
+
+
+def icono_para_boton(nombre, alto=16):
+    """QIcon igual en estado normal y deshabilitado; None si no existe"""
+    clave = ICONOS_EXPORTAR.get(nombre)
+    if not clave:
+        return None
+    pixmap = cargar_pixmap_svg(clave, alto)
+    if not pixmap:
+        return None
+    icono = QIcon()
+    icono.addPixmap(pixmap, QIcon.Mode.Normal)
+    icono.addPixmap(pixmap, QIcon.Mode.Disabled)
+    return icono
 
 
 # ==================== UTILIDADES ====================
@@ -317,7 +365,6 @@ def exportar_pdf(ruta, datos, titulo, horizontal=True, oficio=False,
     alto_encabezado = int(20 * mm)
     alto_pie = int(9 * mm)
 
-    # Documento con la tabla; se mide con la resolución del PDF
     documento = QTextDocument()
     documento.documentLayout().setPaintDevice(writer)
     documento.setDocumentMargin(0)
@@ -326,10 +373,9 @@ def exportar_pdf(ruta, datos, titulo, horizontal=True, oficio=False,
     documento.setPageSize(QSizeF(ancho, alto_contenido))
     paginas = max(1, documento.pageCount())
 
-    # Logo (se busca el logo a color; el del menú lateral es blanco y no se vería en una hoja blanca)
     logo = None
     if incluir_logo:
-        ruta_logo = buscar_imagen("logoinces")
+        ruta_logo = buscar_imagen("logoinces", extensiones=(".png", ".jpg", ".jpeg"))
         if ruta_logo:
             imagen = QImage(ruta_logo)
             if not imagen.isNull():
@@ -341,7 +387,6 @@ def exportar_pdf(ruta, datos, titulo, horizontal=True, oficio=False,
             if pagina > 0:
                 writer.newPage()
 
-            # --- Encabezado ---
             x = 0
             if logo is not None:
                 alto_logo = 14 * mm
@@ -369,13 +414,11 @@ def exportar_pdf(ruta, datos, titulo, horizontal=True, oficio=False,
             painter.setPen(lapiz)
             painter.drawLine(QPointF(0, 17 * mm), QPointF(ancho, 17 * mm))
 
-            # --- Contenido (la parte del documento que corresponde a esta página) ---
             painter.save()
             painter.translate(0, alto_encabezado - pagina * alto_contenido)
             documento.drawContents(painter, QRectF(0, pagina * alto_contenido, ancho, alto_contenido))
             painter.restore()
 
-            # --- Pie de página ---
             if numerar_paginas:
                 painter.setPen(QColor("#777777"))
                 painter.setFont(QFont("Arial", 8))
@@ -531,6 +574,14 @@ class VentanaExportarReporte(QDialog):
         fila_formato.setSpacing(10)
         self.btn_pdf = QPushButton("PDF")
         self.btn_excel = QPushButton("Excel")
+        icono_pdf = icono_para_boton("pdf", 16)
+        icono_excel = icono_para_boton("excel", 16)
+        if icono_pdf:
+            self.btn_pdf.setIcon(icono_pdf)
+            self.btn_pdf.setIconSize(QSize(16, 16))
+        if icono_excel:
+            self.btn_excel.setIcon(icono_excel)
+            self.btn_excel.setIconSize(QSize(16, 16))
         self.grupo_formato = QButtonGroup(self)
         self.grupo_formato.setExclusive(True)
         for boton in (self.btn_pdf, self.btn_excel):
@@ -553,7 +604,6 @@ class VentanaExportarReporte(QDialog):
         self.cmb_orientacion.setFixedHeight(36)
         self.cmb_orientacion.addItem("Horizontal", True)
         self.cmb_orientacion.addItem("Vertical", False)
-        # Con muchas columnas conviene la hoja horizontal
         self.cmb_orientacion.setCurrentIndex(0 if total_columnas > 6 else 1)
         form.addRow("Orientación:", self.cmb_orientacion)
 
@@ -616,7 +666,6 @@ class VentanaExportarReporte(QDialog):
 
         layout_principal.addLayout(layout_botones)
 
-        # Formato inicial y señales
         (self.btn_excel if formato == "excel" else self.btn_pdf).setChecked(True)
         self.grupo_formato.buttonClicked.connect(self.actualizar_opciones)
         self.actualizar_opciones()
@@ -695,8 +744,6 @@ class VentanaExportarReporte(QDialog):
 
 
 if __name__ == "__main__":
-    # Al ejecutar este archivo solo se abre con datos de prueba (nada se lee ni se escribe en la base de datos);
-    # sirve para probar la exportación a PDF y a Excel por separado.
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setPalette(paleta_clara())

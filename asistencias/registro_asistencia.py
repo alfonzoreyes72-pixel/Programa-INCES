@@ -12,14 +12,16 @@ from PyQt6.QtGui import QPalette, QColor
 try:
     from .asistencias_comunes import (
         ESTILO_VENTANA_MODAL, ESTILO_CALENDARIO, ESTILO_BOTON_CANCELAR, ESTILO_BOTON_GUARDAR, crear_icono_flecha,
-        cargar_trabajadores_activos, resolver_trabajador, cargar_horarios, horario_de_defecto, ejecutar, escribir,
-        columnas_de, preparar_base_de_datos, hora_sql, hora_12, a_fecha, a_timedelta, normalizar
+        cargar_trabajadores_activos, resolver_trabajador, cargar_horarios, horario_de_defecto, horario_del_dia,
+        ejecutar, escribir, columnas_de, preparar_base_de_datos, hora_sql, hora_12, a_fecha, a_timedelta, normalizar,
+        DIAS_LARGOS
     )
 except ImportError:
     from asistencias_comunes import (
         ESTILO_VENTANA_MODAL, ESTILO_CALENDARIO, ESTILO_BOTON_CANCELAR, ESTILO_BOTON_GUARDAR, crear_icono_flecha,
-        cargar_trabajadores_activos, resolver_trabajador, cargar_horarios, horario_de_defecto, ejecutar, escribir,
-        columnas_de, preparar_base_de_datos, hora_sql, hora_12, a_fecha, a_timedelta, normalizar
+        cargar_trabajadores_activos, resolver_trabajador, cargar_horarios, horario_de_defecto, horario_del_dia,
+        ejecutar, escribir, columnas_de, preparar_base_de_datos, hora_sql, hora_12, a_fecha, a_timedelta, normalizar,
+        DIAS_LARGOS
     )
 
 
@@ -130,6 +132,8 @@ class VentanaRegistroAsistencia(QDialog):
         self.date_fecha.calendarWidget().setStyleSheet(ESTILO_CALENDARIO)
         if self.es_correccion:
             self.date_fecha.setEnabled(False)  # Para cambiar el día se registra uno nuevo
+        else:
+            self.date_fecha.dateChanged.connect(self.al_cambiar_fecha)
         form.addRow("Fecha:", self.date_fecha)
 
         # ---------- Horas ----------
@@ -213,18 +217,30 @@ class VentanaRegistroAsistencia(QDialog):
             self.lbl_horario.setText("")
             return
         horario = self.propios.get(cedula, self.general or horario_de_defecto())
-        self.time_entrada.setTime(timedelta_a_qtime(horario["entrada"]))
-        self.time_salida.setTime(timedelta_a_qtime(horario["salida"]))
+        entrada, salida = horario_del_dia(horario, self.date_fecha.date().dayOfWeek() - 1)
+        self.time_entrada.setTime(timedelta_a_qtime(entrada))
+        self.time_salida.setTime(timedelta_a_qtime(salida))
         self.mostrar_horario(cedula)
+
+    def al_cambiar_fecha(self):
+        """Al elegir otro día se proponen las horas de ese día de la semana (solo al registrar, no al corregir)"""
+        if not self.es_correccion:
+            self.al_elegir_trabajador(self.txt_trabajador.text())
 
     def mostrar_horario(self, cedula):
         horario = self.propios.get(cedula) or self.general
-        if horario:
-            propio = "propio" if cedula in self.propios else "general"
-            self.lbl_horario.setText(
-                f"Horario {propio}: {hora_12(horario['entrada'])} a {hora_12(horario['salida'])} "
-                f"(tolerancia de {horario['tolerancia']} min)."
-            )
+        if not horario:
+            return
+        propio = "propio" if cedula in self.propios else "general"
+        dia = self.date_fecha.date().dayOfWeek() - 1  # 0 = lunes
+        if dia not in horario["dias"]:
+            self.lbl_horario.setText(f"Horario {propio}: ese día de la semana no es laborable para este trabajador.")
+            return
+        entrada, salida = horario_del_dia(horario, dia)
+        self.lbl_horario.setText(
+            f"Horario {propio} del {DIAS_LARGOS[dia]}: {hora_12(entrada)} a {hora_12(salida)} "
+            f"(tolerancia de {horario['tolerancia']} min)."
+        )
 
     # ==================== GUARDADO ====================
     def guardar(self):

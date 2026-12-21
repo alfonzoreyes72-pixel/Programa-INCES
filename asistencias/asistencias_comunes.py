@@ -39,6 +39,7 @@ HORARIO_POR_DEFECTO = {
     "tolerancia": 15,
     "horas_semana": 40.0,
     "dias": {0, 1, 2, 3, 4},
+    "por_dia": {},  # Horas propias de algunos días: {0: (entrada, salida)}; los que no estén usan las generales
 }
 
 # Estados de la asistencia de un día: clave -> (texto, color)
@@ -360,11 +361,16 @@ def preparar_base_de_datos():
                 tolerancia_min INT(11) NOT NULL DEFAULT 15,
                 horas_semana DECIMAL(5,2) NOT NULL DEFAULT 40.00,
                 dias_laborables VARCHAR(20) NOT NULL DEFAULT '0,1,2,3,4',
+                horas_por_dia VARCHAR(120) NULL,
                 UNIQUE KEY uq_horario_trabajador (cedula_trabajador_fk),
                 CONSTRAINT horarios_trabajadores_fk FOREIGN KEY (cedula_trabajador_fk)
                     REFERENCES trabajadores (cedula_trabajador) ON DELETE CASCADE ON UPDATE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
         """)
+        cursor.execute("SHOW COLUMNS FROM horarios_trabajadores LIKE 'horas_por_dia'")
+        if not cursor.fetchone():
+            cursor.execute("ALTER TABLE horarios_trabajadores ADD COLUMN horas_por_dia VARCHAR(120) NULL")
+
         cursor.execute("SELECT COUNT(*) FROM horarios_trabajadores WHERE cedula_trabajador_fk IS NULL")
         if cursor.fetchone()[0] == 0:
             cursor.execute("INSERT INTO horarios_trabajadores (cedula_trabajador_fk) VALUES (NULL)")
@@ -380,26 +386,54 @@ def preparar_base_de_datos():
 # ==================== HORARIOS ====================
 def horario_de_defecto():
     """Copia del horario por defecto (8:00 a 16:00, 15 min de tolerancia, 40 h, de lunes a viernes)"""
-    return {**HORARIO_POR_DEFECTO, "dias": set(HORARIO_POR_DEFECTO["dias"])}
+    return {**HORARIO_POR_DEFECTO, "dias": set(HORARIO_POR_DEFECTO["dias"]), "por_dia": {}}
 
 
-def horas_de_meta(entrada, salida, dias):
-    """Meta semanal en horas: horas de cada jornada x días laborables (8 h x 5 días = 40 h)"""
-    return max(0.0, (salida - entrada).total_seconds() / 3600 * len(dias))
+def horario_del_dia(horario, dia):
+    """(entrada, salida) del día de la semana indicado (0 = lunes); si el día no tiene horas propias, las generales"""
+    return horario.get("por_dia", {}).get(dia) or (horario["entrada"], horario["salida"])
+
+
+def horas_de_meta(horario):
+    """Meta semanal en horas: suma de las horas de cada día laborable (8 h x 5 días = 40 h)"""
+    total = 0.0
+    for dia in horario["dias"]:
+        entrada, salida = horario_del_dia(horario, dia)
+        total += max(0.0, (salida - entrada).total_seconds() / 3600)
+    return total
+
+
+def horas_por_dia_texto(por_dia):
+    """{0: (8:00, 16:00), 4: (8:00, 12:00)} -> '0=08:00-16:00;4=08:00-12:00' (así se guarda en la base de datos)"""
+    return ";".join(f"{d}={hora_sql(e)[:5]}-{hora_sql(s)[:5]}" for d, (e, s) in sorted(por_dia.items()))
+
+
+def _leer_horas_por_dia(valor):
+    resultado = {}
+    for parte in str(valor or "").split(";"):
+        try:
+            dia, horas = parte.split("=")
+            entrada, salida = horas.split("-")
+            e, s = a_timedelta(entrada), a_timedelta(salida)
+            if e is not None and s is not None and 0 <= int(dia) < NUM_DIAS:
+                resultado[int(dia)] = (e, s)
+        except ValueError:
+            continue
+    return resultado
 
 
 def _horario_desde_fila(fila):
     dias = {int(x) for x in str(fila.get("dias_laborables") or "").split(",") if x.strip().isdigit()}
     dias = {d for d in dias if d < NUM_DIAS} or set(HORARIO_POR_DEFECTO["dias"])
-    entrada = a_timedelta(fila.get("hora_entrada")) or HORARIO_POR_DEFECTO["entrada"]
-    salida = a_timedelta(fila.get("hora_salida")) or HORARIO_POR_DEFECTO["salida"]
-    return {
-        "entrada": entrada,
-        "salida": salida,
+    horario = {
+        "entrada": a_timedelta(fila.get("hora_entrada")) or HORARIO_POR_DEFECTO["entrada"],
+        "salida": a_timedelta(fila.get("hora_salida")) or HORARIO_POR_DEFECTO["salida"],
         "tolerancia": int(fila.get("tolerancia_min") or 0),
-        "horas_semana": horas_de_meta(entrada, salida, dias),  # se calcula, no se lee de la base de datos
         "dias": dias,
+        "por_dia": _leer_horas_por_dia(fila.get("horas_por_dia")),
     }
+    horario["horas_semana"] = horas_de_meta(horario)  # se calcula, no se lee de la base de datos
+    return horario
 
 
 def cargar_horarios():
@@ -407,7 +441,7 @@ def cargar_horarios():
     general = horario_de_defecto()
     propios = {}
     filas = ejecutar_seguro(
-        "SELECT cedula_trabajador_fk, hora_entrada, hora_salida, tolerancia_min, horas_semana, dias_laborables "
+        "SELECT cedula_trabajador_fk, hora_entrada, hora_salida, tolerancia_min, horas_semana, dias_laborables, horas_por_dia "
         "FROM horarios_trabajadores"
     )
     for fila in filas:
@@ -421,14 +455,15 @@ def cargar_horarios():
 
 def estado_asistencia(horario, entrada, fecha, hoy, ahora_td):
     """Puntual, tarde, sin registrar, falta, no laborable o pendiente, según el horario del trabajador"""
+    hora_entrada, hora_salida = horario_del_dia(horario, fecha.weekday())
     if entrada is not None:
-        limite = horario["entrada"] + timedelta(minutes=horario["tolerancia"])
+        limite = hora_entrada + timedelta(minutes=horario["tolerancia"])
         return "puntual" if entrada <= limite else "tarde"
     if fecha.weekday() not in horario["dias"]:
         return "no_laborable"
     if fecha > hoy:
         return "pendiente"
-    if fecha == hoy and ahora_td < horario["salida"]:
+    if fecha == hoy and ahora_td < hora_salida:
         return "sin_registrar"
     return "falta"
 

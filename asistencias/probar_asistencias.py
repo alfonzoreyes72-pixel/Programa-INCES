@@ -111,7 +111,7 @@ CREATE TABLE horarios_trabajadores (
     id_horario INTEGER PRIMARY KEY AUTOINCREMENT, cedula_trabajador_fk INTEGER UNIQUE,
     hora_entrada TEXT NOT NULL DEFAULT '08:00:00', hora_salida TEXT NOT NULL DEFAULT '16:00:00',
     tolerancia_min INTEGER NOT NULL DEFAULT 15, horas_semana REAL NOT NULL DEFAULT 40,
-    dias_laborables TEXT NOT NULL DEFAULT '0,1,2,3,4');
+    dias_laborables TEXT NOT NULL DEFAULT '0,1,2,3,4', horas_por_dia TEXT);
 CREATE TABLE incidencias (id_incidencia INTEGER PRIMARY KEY, tipo_incidencia TEXT NOT NULL, color TEXT NOT NULL DEFAULT 'gris');
 CREATE TABLE novedades_operativas (
     id_novedad INTEGER PRIMARY KEY AUTOINCREMENT, cedula_trabajador_fk INTEGER NOT NULL, id_incidencia_fk INTEGER NOT NULL,
@@ -132,6 +132,7 @@ TRABAJADORES = [
     (22555666, "José", "Ramírez", 2, 4, None),
     (14777888, "Rosa", "Silva", 3, 2, ((7, 30), (15, 30), (0, 1, 2, 3), 10)),   # 4 días: meta de 32 h
     (19888777, "Diego", "Salazar", 3, 6, ((9, 0), (15, 0), (0, 1, 2, 3, 4), 15)),  # 6 h x 5 días: meta de 30 h
+    (17222333, "Julia", "Marín", 1, 2, ((8, 0), (16, 0), (0, 1, 2, 3, 4), 15)),  # Viernes sale a las 12:00: meta de 36 h
     (9999000, "Pedro", "Castillo", 4, 3, None),    # Retirado: no debe aparecer en ninguna parte
     (8111000, "Carmen", "Díaz", 2, 5, None),       # Jubilado: no debe aparecer en ninguna parte
 ]
@@ -139,6 +140,10 @@ TRABAJADORES = [
 
 def _hora(minutos):
     return f"{minutos // 60:02d}:{minutos % 60:02d}:00"
+
+
+# Horas distintas según el día (día: (entrada, salida) en minutos desde la medianoche)
+HORAS_POR_DIA = {17222333: {4: (8 * 60, 12 * 60)}}
 
 
 def _sembrar(db):
@@ -173,6 +178,12 @@ def _sembrar(db):
                 (cedula, _hora(he * 60 + me), _hora(hs * 60 + ms), tolerancia,
                  ((hs * 60 + ms) - (he * 60 + me)) / 60 * len(dias), ",".join(map(str, dias))))
             entrada_base, salida_base, dias_trabajo = he * 60 + me, hs * 60 + ms, dias
+            especiales = HORAS_POR_DIA.get(cedula, {})
+            if especiales:
+                por_dia = {d: especiales.get(d, (entrada_base, salida_base)) for d in dias}
+                db.execute("UPDATE horarios_trabajadores SET horas_por_dia = ?, horas_semana = ? WHERE cedula_trabajador_fk = ?",
+                           (";".join(f"{d}={_hora(e)[:5]}-{_hora(s)[:5]}" for d, (e, s) in sorted(por_dia.items())),
+                            sum(s - e for e, s in por_dia.values()) / 60, cedula))
         else:
             entrada_base, salida_base, dias_trabajo = 8 * 60, 16 * 60, (0, 1, 2, 3, 4)
 
@@ -180,8 +191,9 @@ def _sembrar(db):
         while dia <= hoy:
             en_novedad = any(c == cedula and a <= dia <= b for c, _, a, b, _ in novedades)
             if dia.weekday() in dias_trabajo and not en_novedad and azar.random() < 0.88:
-                entrada = entrada_base + azar.choice([-10, -5, 0, 0, 3, 5, 10, 25, 45])
-                salida = salida_base + azar.randint(-5, 20)
+                base_e, base_s = HORAS_POR_DIA.get(cedula, {}).get(dia.weekday(), (entrada_base, salida_base))
+                entrada = base_e + azar.choice([-10, -5, 0, 0, 3, 5, 10, 25, 45])
+                salida = base_s + azar.randint(-5, 20)
                 if dia == hoy:
                     if entrada > minuto_actual:
                         dia += timedelta(days=1)

@@ -34,10 +34,6 @@ except ImportError:
 ORDEN = ["trabajadores", "asistencias", "usuarios", "novedades"]
 
 # ==================== PERMISOS POR ROL ====================
-# Tipos de reporte que puede generar cada nivel de usuario.
-#   Administrador    -> trabajadores, asistencias, usuarios y novedades
-#   Recursos Humanos -> trabajadores, asistencias y novedades (sin usuarios)
-#   Secretario/a     -> asistencias y novedades (sin usuarios ni trabajadores)
 REPORTES_POR_ROL = {
     "administrador": ["trabajadores", "asistencias", "usuarios", "novedades"],
     "recursos humanos": ["trabajadores", "asistencias", "novedades"],
@@ -102,10 +98,8 @@ COLUMNAS = {
     ],
 }
 
-# Columnas que en la vista previa llevan un punto de color delante
 COLUMNAS_CON_PUNTO = {"novedades": {"estado"}, "usuarios": {"conexion"}}
 
-# Filtros de cada reporte: (clave, etiqueta, clase de control)
 FILTROS = {
     "trabajadores": [
         ("departamento", "Departamento", "combo"), ("estado_laboral", "Estado laboral", "combo"),
@@ -124,7 +118,6 @@ FILTROS = {
     ],
 }
 
-# Listas fijas: (tipo, filtro) -> (texto de "todos", [(texto, valor)])
 LISTAS_FIJAS = {
     ("trabajadores", "sexo"): ("Todos", [("Masculino", "masculino"), ("Femenino", "femenino")]),
     ("novedades", "estado"): ("Todos los estados", [("En curso", "en_curso"), ("Sin fecha de fin", "sin_fin"),
@@ -133,7 +126,6 @@ LISTAS_FIJAS = {
     ("usuarios", "conexion"): ("Todas", [("En línea", "en_linea"), ("Fuera de línea", "fuera")]),
 }
 
-# Listas que vienen de la base de datos: (tipo, filtro) -> (catálogo, texto de "todos")
 LISTAS_CATALOGO = {
     ("trabajadores", "departamento"): ("departamentos", "Todos los departamentos"),
     ("trabajadores", "estado_laboral"): ("estados_laborales", "Todos"),
@@ -158,7 +150,6 @@ CONSULTAS_CATALOGO = {
     "incidencias": "SELECT id_incidencia AS id, tipo_incidencia AS nombre FROM incidencias ORDER BY tipo_incidencia",
 }
 
-# Colores del texto de los tipos de novedad (los mismos de ventana_operativas.py)
 COLORES_TEXTO_TIPO = {
     "rojo": "#b71c1c", "verde": "#1b6e3a", "ambar": "#8a5a00", "azul": "#163e7a",
     "morado": "#4b2f8a", "rosa": "#9c2a5c", "turquesa": "#0f6b5e", "gris": "#4a5568",
@@ -166,20 +157,18 @@ COLORES_TEXTO_TIPO = {
 COLORES_ESTADO_NOVEDAD = {"en_curso": "#1b8a4b", "programada": "#235299", "finalizada": "#8a93a3"}
 TEXTO_ESTADO_NOVEDAD = {"en_curso": "En curso", "programada": "Programada", "finalizada": "Finalizada"}
 
-# Un usuario cuenta como "en línea" si su programa dio señal de vida en los últimos 90 segundos
 CONDICION_EN_LINEA = "(u.ultima_actividad IS NOT NULL AND u.ultima_actividad >= NOW() - INTERVAL 90 SECOND)"
 
 # Iconos buscados en la carpeta 'imagenes' sin importar guiones, paréntesis, espacios o mayúsculas:
-#   icono-trabajadores(azul).svg   icono-asistencias(azul).svg
-#   icono-usuarios(azul).svg       icono-operativas(azul).svg
+#   icono-reportes_pdf.svg   icono-reportes_exel.svg
 ICONOS = {
     "trabajadores": "iconotrabajadoresazul",
     "asistencias": "iconoasistenciasazul",
     "usuarios": "iconousuariosazul",
     "novedades": "iconooperativasazul",
     "generar": "iconogenerarreporte",
-    "pdf": "iconopdf",
-    "excel": "iconoexcel",
+    "pdf": "iconoreportespdf",
+    "excel": "iconoreportesexel",
     "columnas": "iconocolumnas",
     "limpiar": "iconolimpiar",
     "calendario": "iconocalendario",
@@ -188,8 +177,6 @@ ICONOS = {
 
 
 # ==================== ICONOS (rutas autocalculables) ====================
-# Las imágenes viven en la carpeta 'imagenes' de la raíz del proyecto (junto a ventana_principal.py).
-# La ruta se calcula a partir de la ubicación de este archivo, así funciona en cualquier computadora.
 _DIRECTORIO = os.path.dirname(os.path.abspath(__file__))
 CARPETAS_IMAGENES = [
     os.path.join(_DIRECTORIO, '..', 'imagenes'),
@@ -538,15 +525,14 @@ class VentanaReportes(QWidget):
     def __init__(self, rol="Administrador", parent=None):
         super().__init__(parent)
 
-        # Reportes que este rol tiene permitidos (el primero será el que se muestra al abrir)
         self.rol_usuario = rol
         self.tipos_permitidos = tipos_permitidos_para_rol(rol)
 
         self.tipo_actual = self.tipos_permitidos[0] if self.tipos_permitidos else None
-        self.reporte = None  # Último reporte generado: filas, filtros, fecha
+        self.reporte = None
         self.pagina = 0
-        self.filtros = {}  # tipo -> {clave: control}
-        self.combos_catalogo = []  # (combo, catálogo, texto de "todos")
+        self.filtros = {}
+        self.combos_catalogo = []
         self.columnas_visibles = {t: {c[0] for c in COLUMNAS[t] if c[2]} for t in ORDEN}
 
         ruta_calendario = buscar_icono(ICONOS["calendario"])
@@ -734,7 +720,6 @@ class VentanaReportes(QWidget):
 
         layout_principal.addWidget(panel, stretch=1)
 
-        # Datos iniciales
         self.cargar_catalogos()
         if self.tipo_actual:
             self.cambiar_tipo(self.tipo_actual)
@@ -755,7 +740,6 @@ class VentanaReportes(QWidget):
         return boton
 
     def _campo(self, etiqueta, control):
-        """Etiqueta pequeña encima del control"""
         contenedor = QWidget()
         contenedor.setStyleSheet("background: transparent;")
         layout = QVBoxLayout(contenedor)
@@ -801,7 +785,7 @@ class VentanaReportes(QWidget):
             catalogo, texto_todos = LISTAS_CATALOGO[(tipo, clave)]
             combo.addItem(texto_todos, None)
             self.combos_catalogo.append((combo, catalogo, texto_todos))
-        else:  # Municipio de votación: depende del estado elegido
+        else:
             combo.addItem("Todos los municipios", None)
             combo.setEnabled(False)
         return combo
@@ -835,7 +819,6 @@ class VentanaReportes(QWidget):
             return []
 
     def _llenar_combo(self, combo, filas, texto_todos):
-        """Recarga las opciones de un filtro conservando lo que estaba elegido"""
         actual = combo.currentData()
         combo.blockSignals(True)
         combo.clear()
@@ -866,12 +849,10 @@ class VentanaReportes(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        # Cada vez que se entra a la ventana se actualizan las listas de los filtros
         self.cargar_catalogos()
 
     # ==================== TIPO DE REPORTE Y FILTROS ====================
     def _bloquear_sin_acceso(self):
-        """Rol sin ningún reporte permitido: se desactiva todo el panel"""
         for control in (self.txt_buscar, self.btn_columnas, self.btn_limpiar, self.btn_generar,
                         self.btn_pdf, self.btn_excel, self.pila_filtros, self.cmb_por_pagina):
             control.setEnabled(False)
@@ -881,7 +862,6 @@ class VentanaReportes(QWidget):
         self._actualizar_paginacion(0, 1)
 
     def cambiar_tipo(self, clave):
-        # Defensa: nunca se cambia a un reporte que el rol no tiene permitido
         if clave not in self.tipos_permitidos:
             return
         self.tipo_actual = clave
@@ -891,13 +871,11 @@ class VentanaReportes(QWidget):
         self.lbl_titulo_panel.setText(TIPOS[clave]["reporte"])
         self.txt_buscar.clear()
 
-        # El reporte que se veía era de otro tipo: se limpia la vista previa
         self.reporte = None
         self.pagina = 0
         self.actualizar_vista()
 
     def ir_al_primer_reporte(self):
-        """Sitúa la ventana en el primer reporte que el rol tiene permitido (si hay alguno)"""
         if self.tipos_permitidos:
             self.cambiar_tipo(self.tipos_permitidos[0])
 
@@ -910,7 +888,6 @@ class VentanaReportes(QWidget):
         self.txt_buscar.clear()
 
     def al_escribir_busqueda(self, texto_escrito):
-        # La lupa se oculta al empezar a escribir y vuelve cuando el campo queda vacío
         if self.accion_lupa is not None:
             self.accion_lupa.setVisible(not texto_escrito)
 
@@ -946,7 +923,6 @@ class VentanaReportes(QWidget):
         if marcada:
             visibles.add(clave)
         elif len(visibles) <= 1:
-            # Siempre debe quedar al menos una columna
             casilla.blockSignals(True)
             casilla.setChecked(True)
             casilla.blockSignals(False)
@@ -970,11 +946,9 @@ class VentanaReportes(QWidget):
             cursor.close()
 
     def _columnas_tabla(self, tabla):
-        """Nombres de las columnas que existen en una tabla (algunas se crean al usar otras ventanas)"""
         return {fila["Field"] for fila in self._ejecutar(f"SHOW COLUMNS FROM {tabla}")}
 
     def _filtro_texto(self, combo, etiqueta, filtros, sql_condicion, params, valor_sql=None):
-        """Agrega un filtro de lista si hay algo elegido; devuelve el SQL extendido"""
         valor = combo.currentData()
         if valor is None:
             return ""
@@ -982,7 +956,6 @@ class VentanaReportes(QWidget):
         filtros.append((etiqueta, combo.currentText()))
         return sql_condicion
 
-    # ----- Trabajadores -----
     def _consultar_trabajadores(self, buscar):
         f = self.filtros["trabajadores"]
         sql = f"""
@@ -1027,7 +1000,6 @@ class VentanaReportes(QWidget):
             })
         return filas, filtros, ""
 
-    # ----- Asistencias -----
     def _consultar_asistencias(self, buscar):
         f = self.filtros["asistencias"]
         desde = f["desde"].date().toPyDate()
@@ -1071,7 +1043,6 @@ class VentanaReportes(QWidget):
         periodo = f"{desde.strftime('%d/%m/%Y')} – {hasta.strftime('%d/%m/%Y')}"
         return filas, filtros, periodo
 
-    # ----- Usuarios -----
     def _consultar_usuarios(self, buscar):
         f = self.filtros["usuarios"]
         existentes = self._columnas_tabla("usuarios")
@@ -1129,7 +1100,6 @@ class VentanaReportes(QWidget):
             filas.append(fila)
         return filas, filtros, ""
 
-    # ----- Novedades operativas -----
     def _consultar_novedades(self, buscar):
         f = self.filtros["novedades"]
         desde = f["desde"].date().toPyDate()
@@ -1239,7 +1209,6 @@ class VentanaReportes(QWidget):
         self.actualizar_vista()
 
     def actualizar_vista(self):
-        """Muestra el mensaje o la página actual de la tabla, y activa o apaga los botones que dependen de ello"""
         sin_reporte = self.reporte is None
         total = 0 if sin_reporte else len(self.reporte["filas"])
 
@@ -1306,7 +1275,6 @@ class VentanaReportes(QWidget):
 
     # ==================== EXPORTAR ====================
     def exportar(self, formato):
-        """Abre la ventana de exportación con el reporte generado y las columnas que están visibles"""
         if not self.reporte or not self.reporte["filas"]:
             return
         if self.reporte["tipo"] not in self.tipos_permitidos:
