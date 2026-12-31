@@ -39,7 +39,11 @@ class VentanaPrincipal(QMainWindow):
         self.rol_usuario = rol
         self.id_usuario = id_usuario
 
-        self.setWindowTitle("Sistema - Ventana Completa")
+        directorio = os.path.dirname(os.path.abspath(__file__))
+        self.setWindowTitle("SIGAP-INCES")
+        ruta_icono = os.path.join(directorio, 'imagenes', 'Logo SIGAP.png')
+        if os.path.exists(ruta_icono):
+            self.setWindowIcon(QIcon(ruta_icono))
 
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -79,7 +83,6 @@ class VentanaPrincipal(QMainWindow):
         header_menu_layout.addWidget(self.btn_toggle)
 
         self.label_logo_sidebar = QLabel()
-        directorio = os.path.dirname(__file__)
         ruta_logo = os.path.join(directorio, 'imagenes', 'INCES Sede Monagas.svg')
         if not os.path.exists(ruta_logo):
             ruta_logo = os.path.join(directorio, 'imagenes', 'logo inces.png')
@@ -354,8 +357,6 @@ class VentanaPrincipal(QMainWindow):
                 return
             metodo(str(cedula))
         except Exception as error:
-            # Una excepción dentro de un callback Qt puede terminar el proceso;
-            # se captura aquí y se deja el detalle en la consola para depuración.
             import traceback
             print(f"Error al abrir la ficha del trabajador {cedula}: {error}")
             traceback.print_exc()

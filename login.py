@@ -6,7 +6,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtSvgWidgets import QSvgWidget
 from PyQt6.QtCore import Qt, QEvent
-from PyQt6.QtGui import QColor, QPixmap
+from PyQt6.QtGui import QColor, QPixmap, QIcon
 
 from modales.ventana_error import VentanaError
 from usuarios.ventana_acceso import AvisoCuentaInhabilitada
@@ -46,7 +46,11 @@ class VentanaLogin(QMainWindow):
     def __init__(self):
         super().__init__()
 
-        self.setWindowTitle("Sistema INCES")
+        directorio = os.path.dirname(os.path.abspath(__file__))
+        self.setWindowTitle("SIGAP-INCES")
+        ruta_icono = os.path.join(directorio, 'imagenes', 'Logo SIGAP.png')
+        if os.path.exists(ruta_icono):
+            self.setWindowIcon(QIcon(ruta_icono))
         self.resize(900, 600)
 
         # Indica que Enter fue presionado dentro de los campos de login
@@ -77,7 +81,6 @@ class VentanaLogin(QMainWindow):
         self.logo_layout.setContentsMargins(100, 50, 50, 0)
 
         self.label_imagen = QLabel(self.logo_container)
-        directorio = os.path.dirname(__file__)
         pixmap = QPixmap(os.path.join(directorio, 'imagenes', 'logo inces.png'))
         self.label_imagen.setPixmap(
             pixmap.scaled(400, 300, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
