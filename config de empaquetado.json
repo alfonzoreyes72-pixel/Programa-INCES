@@ -1,0 +1,125 @@
+{
+ "version": "auto-py-to-exe-configuration_v1",
+ "pyinstallerOptions": [
+  {
+   "optionDest": "noconfirm",
+   "value": true
+  },
+  {
+   "optionDest": "filenames",
+   "value": "C:/Users/Usuario/Documents/Programa inces PYQT6/login.py"
+  },
+  {
+   "optionDest": "onefile",
+   "value": false
+  },
+  {
+   "optionDest": "console",
+   "value": false
+  },
+  {
+   "optionDest": "icon_file",
+   "value": "C:/Users/Usuario/Documents/Programa inces PYQT6/Logo-SIGAP.ico"
+  },
+  {
+   "optionDest": "clean_build",
+   "value": false
+  },
+  {
+   "optionDest": "strip",
+   "value": false
+  },
+  {
+   "optionDest": "noupx",
+   "value": false
+  },
+  {
+   "optionDest": "disable_windowed_traceback",
+   "value": false
+  },
+  {
+   "optionDest": "uac_admin",
+   "value": false
+  },
+  {
+   "optionDest": "uac_uiaccess",
+   "value": false
+  },
+  {
+   "optionDest": "argv_emulation",
+   "value": false
+  },
+  {
+   "optionDest": "bootloader_ignore_signals",
+   "value": false
+  },
+  {
+   "optionDest": "datas",
+   "value": "C:/Users/Usuario/Documents/Programa inces PYQT6/asistencias;asistencias/"
+  },
+  {
+   "optionDest": "datas",
+   "value": "C:/Users/Usuario/Documents/Programa inces PYQT6/Imagenes;Imagenes/"
+  },
+  {
+   "optionDest": "datas",
+   "value": "C:/Users/Usuario/Documents/Programa inces PYQT6/inicio;inicio/"
+  },
+  {
+   "optionDest": "datas",
+   "value": "C:/Users/Usuario/Documents/Programa inces PYQT6/modales;modales/"
+  },
+  {
+   "optionDest": "datas",
+   "value": "C:/Users/Usuario/Documents/Programa inces PYQT6/operativas;operativas/"
+  },
+  {
+   "optionDest": "datas",
+   "value": "C:/Users/Usuario/Documents/Programa inces PYQT6/perfil;perfil/"
+  },
+  {
+   "optionDest": "datas",
+   "value": "C:/Users/Usuario/Documents/Programa inces PYQT6/reportes;reportes/"
+  },
+  {
+   "optionDest": "datas",
+   "value": "C:/Users/Usuario/Documents/Programa inces PYQT6/trabajadores;trabajadores/"
+  },
+  {
+   "optionDest": "datas",
+   "value": "C:/Users/Usuario/Documents/Programa inces PYQT6/usuarios;usuarios/"
+  },
+  {
+   "optionDest": "datas",
+   "value": "C:/Users/Usuario/Documents/Programa inces PYQT6/votacion;votacion/"
+  },
+  {
+   "optionDest": "hiddenimports",
+   "value": "mysql.connector.locales.eng.client_error"
+  },
+  {
+   "optionDest": "hiddenimports",
+   "value": "mysql.connector.plugins.mysql_native_password"
+  },
+  {
+   "optionDest": "hiddenimports",
+   "value": "mysql.connector.plugins.caching_sha2_password"
+  },
+  {
+   "optionDest": "collect_all",
+   "value": "mysql.connector"
+  },
+  {
+   "optionDest": "datas",
+   "value": "C:/Users/Usuario/Documents/Programa inces PYQT6/database.py;."
+  },
+  {
+   "optionDest": "datas",
+   "value": "C:/Users/Usuario/Documents/Programa inces PYQT6/ventana_principal.py;."
+  }
+ ],
+ "nonPyinstallerOptions": {
+  "increaseRecursionLimit": true,
+  "manualArguments": ""
+ }
+}
